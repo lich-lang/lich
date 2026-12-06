@@ -3,7 +3,7 @@
  *
  *  Un solo API para SQLite, PostgreSQL y MySQL/MariaDB. Cada cliente se carga
  *  al ejecutar (no hace falta nada para compilar):
- *    SQLite      sqlite3.dll / libsqlite3-0.dll / winsqlite3.dll (incluida en Windows 10+)
+ *    SQLite      winsqlite3.dll (incluida en Windows 10+) / sqlite3.dll / libsqlite3-0.dll
  *                libsqlite3.so.0 (Linux) · libsqlite3.dylib (macOS)
  *    PostgreSQL  libpq.dll · libpq.so.5 · libpq.5.dylib
  *    MySQL       libmysql.dll / libmariadb.dll · libmysqlclient.so · libmariadb.so.3
@@ -66,7 +66,7 @@ static int sqlite_load(char* err) {
     if (sq_lib) return 1;
     static const char* const names[] = {
 #ifdef _WIN32
-        "sqlite3.dll", "libsqlite3-0.dll", "winsqlite3.dll",
+        "winsqlite3.dll", "sqlite3.dll", "libsqlite3-0.dll",   /* primero la del sistema: las del PATH pueden ser de otro programa */
 #elif defined(__APPLE__)
         "libsqlite3.dylib", "libsqlite3.0.dylib",
 #else
