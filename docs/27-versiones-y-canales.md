@@ -35,23 +35,6 @@ Recorrido típico de una versión:
 0.3.0 Alpha.0 → Alpha.1 → Beta.0 → Beta.1 → RC.0 → Stable.0 → (LTS.0) → … → EOL.0
 ```
 
-## Publicar una versión (para quien mantiene Lich)
-
-```
-lich run tools/release.lich -- minor --channel alpha   # 0.3.0 Alpha.2 → 0.4.0 Alpha.0
-lich run tools/release.lich -- build                   # 0.4.0 Alpha.0 → 0.4.0 Alpha.1
-lich run tools/release.lich -- channel beta            # 0.4.0 Alpha.1 → 0.4.0 Beta.0
-lich run tools/release.lich -- channel stable          # → 0.4.0 Stable.0
-lich run tools/release.lich -- channel lts             # → 0.4.0 LTS.0
-lich run tools/release.lich -- eol                     # → 0.4.0 EOL.0
-lich run tools/release.lich -- set "1.0.0 RC.0"        # versión exacta
-```
-
-Cada publicación ejecuta todas las pruebas (no deja publicar si fallan),
-actualiza el número en todos los archivos (VS Code, instalador, runtime),
-mueve la sección *Sin publicar* del CHANGELOG, regenera la documentación y el
-instalador, y guarda la versión en git con la etiqueta `v0.4.0-beta.0`.
-
 ## Versiones de tus proyectos
 
 Tus proyectos usan SemVer normal en `lich.toml`:
