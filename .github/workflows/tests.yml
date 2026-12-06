@@ -18,23 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Diagnóstico de SQLite (Windows)
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          gcc --version | Select-Object -First 1
-          "winsqlite3: " + (Test-Path "$env:WINDIR\System32\winsqlite3.dll")
-          if (Test-Path "$env:WINDIR\System32\winsqlite3.dll") { (Get-Item "$env:WINDIR\System32\winsqlite3.dll").VersionInfo.FileVersion }
-          "sqlite3.dll en el PATH:"; where.exe sqlite3.dll 2>$null
-          "--- prueba normal"
-          python compiler/lich.py test std/sql.lich; "código: $LASTEXITCODE"
-          "--- prueba con la ruta explícita"
-          $env:LICH_SQLITE_DLL = "$env:WINDIR\System32\winsqlite3.dll"
-          python compiler/lich.py test std/sql.lich; "código: $LASTEXITCODE"
-          "--- prueba con otro compilador (zig)"
-          $env:LICH_SQLITE_DLL = ""
-          python compiler/lich.py test std/sql.lich --cc clang; "código: $LASTEXITCODE"      - name: Pruebas del lenguaje (Windows, juego incluido)
+      - name: Pruebas del lenguaje (Windows, juego incluido)
         if: runner.os == 'Windows'
         run: python compiler/lich.py run tools/run_tests.lich
       - name: Ejemplos de la documentación (Windows)
