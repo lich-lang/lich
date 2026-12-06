@@ -63,7 +63,7 @@ lich run juego.lich        # compila a código nativo y lo ejecuta
 </tr>
 <tr>
 <td><img src="docs/img/juego-escenas.png" alt="Juego con escenas"><br><sub><b>Juegos</b> con clases y escenas — <code>examples/poo_juego</code></sub></td>
-<td><img src="docs/img/tree-sitter-lich.png" alt="Resaltado tree-sitter"><br><sub><b>Editores</b>: gramática tree-sitter para Scrakk, Neovim, Helix y Zed</sub></td>
+<td><img src="docs/img/tree-sitter-lich.png" alt="Resaltado tree-sitter"><br><sub><b>Editores</b>: gramática tree-sitter para Scrakk Studio, Neovim, Helix y Zed</sub></td>
 </tr>
 </table>
 
