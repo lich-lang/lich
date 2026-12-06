@@ -44,7 +44,7 @@ fn main() => scene.run(Nivel(), 960, 540, "Mi juego")
 lich run juego.lich        # compila a código nativo y lo ejecuta
 ```
 
-## ✨ Por qué Lich
+## Por qué Lich
 
 | | |
 |---|---|
@@ -67,7 +67,7 @@ lich run juego.lich        # compila a código nativo y lo ejecuta
 </tr>
 </table>
 
-## 🧙 Lo que hace único a Lich
+## Lo que hace único a Lich
 
 ```lich
 tweak VELOCIDAD = 320                   // cámbialo con el programa abierto: se aplica al instante
