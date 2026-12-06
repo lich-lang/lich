@@ -24,14 +24,17 @@ Push-Location $root; python "$root\compiler\lich.py" run -q tools\build_docs.lic
 # 2. lanzador lich.exe, escrito en Lich (installer\launcher\main.lich): x64 y, si hay Zig, ARM64 nativo.
 #    Si no se puede compilar, se usa el lanzador de respaldo en C# (Launcher.cs).
 $lich = "$root\compiler\lich.py"
-python $lich build "$root\installer\launcher\main.lich" --release --target windows-x64 -o "$stage\bin\lich.exe" | Out-Null
+# estas dos órdenes pueden fallar sin que sea un error (el lanzador ARM64 necesita Zig): PowerShell no debe parar
+$ErrorActionPreference = "Continue"
+python $lich build "$root\installer\launcher\main.lich" --release --target windows-x64 -o "$stage\bin\lich.exe" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "  ! lanzador en Lich no disponible: uso el de respaldo (C#)" -ForegroundColor Yellow
     & $csc /nologo /target:exe /optimize+ /platform:anycpu "/out:$stage\bin\lich.exe" "/win32icon:$root\assets\lich.ico" "$PSScriptRoot\Launcher.cs"
     if ($LASTEXITCODE -ne 0) { throw "falló la compilación del lanzador" }
 }
-python $lich build "$root\installer\launcher\main.lich" --release --target windows-arm64 -o "$stage\bin\lich-arm64.exe" 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { Remove-Item "$stage\bin\lich-arm64.exe" -ErrorAction SilentlyContinue }
+python $lich build "$root\installer\launcher\main.lich" --release --target windows-arm64 -o "$stage\bin\lich-arm64.exe" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Remove-Item "$stage\bin\lich-arm64.exe" -ErrorAction SilentlyContinue; Write-Host "  · sin lanzador ARM64 nativo (hace falta Zig): se usa el x64" -ForegroundColor Gray }
+$ErrorActionPreference = "Stop"
 
 # 3. contenido instalado: sólo lo que hace falta para usar Lich
 #    compiler, runtime, std, examples · docs\site (la documentación ya generada, sin los .md)
