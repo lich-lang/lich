@@ -1,0 +1,57 @@
+Lich — lenguaje de programación
+Copyright (c) 2026 ThLicht y los colaboradores de Lich
+https://github.com/lich-lang/lich
+
+Creador original: ThLicht
+
+======================================================================
+CRÉDITOS Y ATRIBUCIÓN
+======================================================================
+
+Lich se distribuye con la licencia MIT (archivo LICENSE). Puedes usarlo,
+copiarlo, modificarlo, publicar versiones propias e incluso venderlas,
+también en proyectos comerciales, con UNA condición: conservar el aviso de
+copyright y el texto de la licencia en todas las copias o partes
+sustanciales del software.
+
+Si publicas una versión modificada o un proyecto derivado (un «fork»):
+
+  * mantén los archivos LICENSE y NOTICE;
+  * indica de forma visible que tu proyecto se basa en Lich, por ejemplo:
+        «Basado en Lich (https://github.com/lich-lang/lich), creado por ThLicht.»
+  * indica que has hecho cambios respecto al original.
+
+Los programas que escribes en Lich son tuyos: puedes usar la licencia que
+quieras para ellos. El runtime de Lich que se incluye dentro de tus
+ejecutables también es MIT, y no tienes que mostrar ningún aviso a los
+usuarios de tus programas (aunque se agradece una mención).
+
+======================================================================
+NOMBRE Y LOGOTIPO
+======================================================================
+
+La licencia MIT cubre el código, no la identidad del proyecto. El nombre
+«Lich» aplicado a este lenguaje y su emblema identifican al proyecto oficial:
+
+  * Puedes usarlos para hablar de Lich, enseñarlo, escribir artículos o
+    tutoriales y para indicar que tu proyecto usa Lich o es compatible.
+  * Un fork modificado debe usar otro nombre y otro logotipo, para que
+    nadie lo confunda con la versión oficial (por ejemplo, «MiLenguaje,
+    basado en Lich»).
+  * No los uses para dar a entender que el proyecto oficial apoya,
+    patrocina o distribuye algo que no es suyo.
+
+======================================================================
+COMPONENTES DE TERCEROS
+======================================================================
+
+  * editors/tree-sitter-lich/src/scanner.c sigue la estructura del escáner
+    de tree-sitter-python (MIT, (c) Max Brunsfeld y colaboradores).
+  * editors/tree-sitter-lich/src/tree_sitter/*.h y src/parser.c los genera
+    tree-sitter (MIT, (c) Max Brunsfeld y colaboradores).
+  * Las tablas de deflate de runtime/lich_png.h siguen la especificación
+    pública RFC 1951; no contienen código de terceros.
+  * Las bibliotecas que Lich carga en tiempo de ejecución si están
+    instaladas en el sistema (SQLite, libpq, libmysql/libmariadb, Vulkan,
+    Python, raylib) no se incluyen en este repositorio y conservan sus
+    propias licencias.

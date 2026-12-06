@@ -1,0 +1,40 @@
+# log — registro de eventos con niveles, hora y colores.
+#
+#   use log
+#   log.info("servidor listo en el puerto {port}")
+#   log.warn("memoria alta")
+#   log.set_file("app.log")        # además, guarda en un archivo
+#   log.set_level(log.DEBUG)
+
+use datetime
+use fs
+use term
+
+const DEBUG = 0
+const INFO = 1
+const WARN = 2
+const ERROR = 3
+
+var level = INFO
+var file = ""
+
+fn set_level(l: i64) => level = l
+fn set_file(path: str) => file = path
+
+fn _emit(l: i64, tag: str, msg: str)
+    if l < level => return
+    let t = datetime.now().format("%H:%M:%S")
+    var colored = tag
+    match l
+        0 => colored = term.gray(tag)
+        1 => colored = term.cyan(tag)
+        2 => colored = term.yellow(tag)
+        3 => colored = term.red(tag)
+    eprint("{term.gray(t)} {colored} {msg}")
+    if not file.is_empty()
+        fs.append(file, "{datetime.now().to_str()} {tag} {msg}\n")
+
+fn debug(msg: str) => _emit(DEBUG, "DEBUG", msg)
+fn info(msg: str) => _emit(INFO, "INFO ", msg)
+fn warn(msg: str) => _emit(WARN, "WARN ", msg)
+fn error(msg: str) => _emit(ERROR, "ERROR", msg)

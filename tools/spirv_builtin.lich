@@ -1,0 +1,46 @@
+// Genera los shaders SPIR-V incluidos en std/vulkan.lich (sin Vulkan SDK), en Lich.
+//
+//   lich run tools/spirv_builtin.lich               -> imprime las funciones para vulkan.lich
+//   lich run tools/spirv_builtin.lich -- --comprobar -> comprueba que coinciden con las actuales
+use spirv
+use vulkan as vk
+use os
+
+fn como_lich(nombre: str, palabras: [u32], doc: str) -> str
+    var filas: [str] = []
+    var i = 0
+    while i < palabras.len
+        var fila: [str] = []
+        for k in i..min(i + 8, palabras.len)
+            fila.push("0x" + hex8(palabras[k] as i64))
+        filas.push("        " + fila.join(", "))
+        i += 8
+    return "## $doc\nfn $nombre() -> [u32]\n    return [\n" + filas.join(",\n") + "\n    ]\n"
+
+fn hex8(v: i64) -> str
+    let d = "0123456789ABCDEF"
+    var s = ""
+    for k in 0..8
+        let n = (v >> ((7 - k) * 4)) & 15
+        s = s + d.slice(n, n + 1)
+    return s
+
+fn iguales(a: [u32], b: [u32]) -> bool
+    if a.len != b.len => return false
+    for i in 0..a.len
+        if a[i] != b[i] => return false
+    return true
+
+fn main()
+    let vert = spirv.fullscreen_vertex()
+    let frag = spirv.plasma_fragment()
+    for a in os.args()
+        if a == "--comprobar"
+            let ok1 = iguales(vert, vk.spv_fullscreen())
+            let ok2 = iguales(frag, vk.spv_plasma())
+            print("  $("✓" if ok1 else "✗") spv_fullscreen ($(vert.len) palabras)")
+            print("  $("✓" if ok2 else "✗") spv_plasma ($(frag.len) palabras)")
+            if not (ok1 and ok2) => os.exit(1)
+            return
+    print(como_lich("spv_fullscreen", vert, "SPIR-V incluido: triángulo que cubre la ventana (shader de vértices)."))
+    print(como_lich("spv_plasma", frag, "SPIR-V incluido: efecto plasma animado (shader de fragmentos)."))

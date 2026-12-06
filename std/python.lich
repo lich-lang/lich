@@ -1,0 +1,46 @@
+## python — usa Python (y todas sus librerías: numpy, pandas, requests…) desde Lich.
+##
+## Carga el Python instalado en el equipo al ejecutar el programa (no hace falta al
+## compilar). Las variables persisten entre llamadas: es como una consola de Python.
+##
+##     use python
+##     fn main()
+##         if not python.available()
+##             print("Sin Python:", python.error())
+##             return
+##         python.run("import math")
+##         print(python.eval("math.factorial(20)"))       // 2432902008176640000
+##         python.set("nombre", "Ana")
+##         print(python.eval("nombre.upper()"))           // ANA
+##
+## Los resultados vuelven como texto: conviértelos con .to_int(), .to_float() o json.parse().
+## Interop en el otro sentido (Lich desde Python, C#, Rust…): lich build --lib --bindings.
+
+csource "lich_python.c"
+
+extern fn lich_py_available() -> bool
+extern fn lich_py_error() -> str
+extern fn lich_py_version() -> str
+extern fn lich_py_run(code: str) -> bool
+extern fn lich_py_eval(expr: str) -> str
+
+## ¿Hay un intérprete de Python utilizable?
+fn available() -> bool => lich_py_available()
+## Último error de Python (vacío si todo fue bien).
+fn error() -> str => lich_py_error()
+## Versión del Python cargado.
+fn version() -> str => lich_py_version()
+## Ejecuta código Python (sentencias). Devuelve false si lanzó una excepción.
+fn run(code: str) -> bool => lich_py_run(code)
+## Evalúa una expresión de Python y devuelve el resultado como texto.
+fn eval(expr: str) -> str => lich_py_eval(expr)
+## Ejecuta un archivo .py.
+fn run_file(path: str) -> bool => lich_py_run("exec(open(" + _q(path) + ", encoding='utf-8').read())")
+## Crea o cambia una variable de texto en Python.
+fn set(name: str, value: str) -> bool => lich_py_run(name + " = " + _q(value))
+## Crea o cambia una variable numérica en Python.
+fn set_num(name: str, value: f64) -> bool => lich_py_run("$name = $value")
+## Importa un módulo de Python (devuelve false si no está instalado).
+fn import(module: str) -> bool => lich_py_run("import " + module)
+
+fn _q(s: str) -> str => "'" + s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n") + "'"

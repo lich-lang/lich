@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: ❓ Preguntas y ayuda
+    url: https://github.com/lich-lang/lich/discussions
+    about: Para dudas sobre cómo usar Lich, abre una conversación en Discussions.
+  - name: 🔒 Fallo de seguridad
+    url: https://github.com/lich-lang/lich/security/advisories/new
+    about: No abras un issue público: repórtalo en privado (ver SECURITY.md).

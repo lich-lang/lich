@@ -1,0 +1,197 @@
+==================
+If, elif, else y match
+==================
+
+fn main()
+    if x > 0 and not y
+        print(x)
+    elif x is not Perro => print("no")
+    else
+        match x
+            1, 2 => print("uno")
+            3..9 => print("varios")
+            else => return
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters)
+    (block
+      (if_statement
+        (boolean_expression
+          (comparison
+            (identifier)
+            (integer))
+          (not_expression
+            (identifier)))
+        (block
+          (expression_statement
+            (call
+              (identifier)
+              (arguments
+                (identifier)))))
+        (elif_clause
+          (is_expression
+            (identifier)
+            (type_identifier))
+          (arrow_body
+            (expression_statement
+              (call
+                (identifier)
+                (arguments
+                  (string
+                    (string_start)
+                    (string_content)
+                    (string_end)))))))
+        (else_clause
+          (block
+            (match_statement
+              (identifier)
+              (match_arm
+                (integer)
+                (integer)
+                (expression_statement
+                  (call
+                    (identifier)
+                    (arguments
+                      (string
+                        (string_start)
+                        (string_content)
+                        (string_end))))))
+              (match_arm
+                (range
+                  (integer)
+                  (integer))
+                (expression_statement
+                  (call
+                    (identifier)
+                    (arguments
+                      (string
+                        (string_start)
+                        (string_content)
+                        (string_end))))))
+              (match_arm
+                (wildcard)
+                (return_statement)))))))))
+
+==================
+Bucles y temporizadores
+==================
+
+fn main()
+    for i, v in lista => print(i, v)
+    for i in 0..10 by 2
+        continue
+    every 2s => tick()
+    repeat 3 => print("hola")
+    swap a, b
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters)
+    (block
+      (for_statement
+        (identifier)
+        (identifier)
+        (identifier)
+        (arrow_body
+          (expression_statement
+            (call
+              (identifier)
+              (arguments
+                (identifier)
+                (identifier))))))
+      (for_statement
+        (identifier)
+        (range
+          (integer)
+          (integer))
+        (integer)
+        (block
+          (continue_statement)))
+      (timer_statement
+        (float)
+        (arrow_body
+          (expression_statement
+            (call
+              (identifier)
+              (arguments)))))
+      (repeat_statement
+        (integer)
+        (arrow_body
+          (expression_statement
+            (call
+              (identifier)
+              (arguments
+                (string
+                  (string_start)
+                  (string_content)
+                  (string_end)))))))
+      (swap_statement
+        (identifier)
+        (identifier)))))
+
+==================
+Línea que continúa tras un operador
+==================
+
+fn main()
+    let total = 1 +
+        2 +
+        3
+    print(total)
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters)
+    (block
+      (variable_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (integer)
+            (integer))
+          (integer)))
+      (expression_statement
+        (call
+          (identifier)
+          (arguments
+            (identifier)))))))
+
+==================
+Contratos
+==================
+
+fn raiz(x: f64) -> f64
+    requires x >= 0, "x debe ser positivo"
+    return x
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (contract_statement
+        (comparison
+          (identifier)
+          (integer))
+        (string
+          (string_start)
+          (string_content)
+          (string_end)))
+      (return_statement
+        (identifier)))))

@@ -1,0 +1,178 @@
+// Publica una versión de Lich (escrito en Lich).  Formato:  MAYOR.MENOR.PARCHE Canal.N
+//
+// Canales (de menos a más maduro): Canary · Pre-alpha · Alpha · Beta · RC · Stable · LTS · EOL
+//
+//   lich run tools/release.lich -- patch [--channel beta]   0.3.0 Alpha.2 -> 0.3.1 Alpha.0
+//   lich run tools/release.lich -- minor [--channel alpha]  0.3.1 Alpha.0 -> 0.4.0 Alpha.0
+//   lich run tools/release.lich -- major [--channel rc]     0.4.0 ...     -> 1.0.0 RC.0
+//   lich run tools/release.lich -- build                    0.3.0 Alpha.0 -> 0.3.0 Alpha.1
+//   lich run tools/release.lich -- channel beta             0.3.0 Alpha.1 -> 0.3.0 Beta.0
+//   lich run tools/release.lich -- eol                      marca la versión actual como EOL
+//   lich run tools/release.lich -- set "0.3.0 Alpha.0"      versión exacta
+//
+// Opciones: --dry-run (simular) · --skip-tests · --no-installer · --force (bajar de canal) · --no-git
+//
+// Pasos: pruebas -> números de versión en todos los archivos -> CHANGELOG ->
+//        documentación -> instaladores -> commit + etiqueta git vX.Y.Z-canal.N
+use fs
+use os
+use path
+use process
+use datetime
+
+const CANALES = list("Canary", "Pre-alpha", "Alpha", "Beta", "RC", "Stable", "LTS", "EOL")
+
+struct Version
+    mayor: int
+    menor: int
+    parche: int
+    canal: str = "Alpha"
+    build: int = 0
+
+    fn numero(self) -> str => "$(self.mayor).$(self.menor).$(self.parche)"
+    fn to_str(self) -> str => "$(self.numero()) $(self.canal).$(self.build)"
+    fn semver(self) -> str => "$(self.numero())-$(self.canal.lower()).$(self.build)"
+    fn numerica(self) -> str => "$(self.numero()).$(self.build)"
+    fn rango(self) -> int => CANALES.index_of(self.canal)
+
+fn canal(nombre: str) -> str
+    for c in CANALES
+        if c.lower().replace("-", "") == nombre.lower().replace("-", "").replace("_", "") => return c
+    falla("canal desconocido '$nombre' (usa: {CANALES.join(", ")})")
+    return ""
+
+fn falla(msg: str)
+    eprint("  ✗ $msg")
+    os.exit(1)
+
+// "0.3.0 Alpha.2"
+fn leer(texto: str) -> Version
+    let partes = texto.trim().split(" ")
+    let n = partes[0].split(".")
+    if n.len != 3 => falla("versión inválida '$texto' (formato: 0.3.0 Alpha.0)")
+    var v = Version(n[0].to_int(), n[1].to_int(), n[2].to_int())
+    if partes.len > 1
+        let c = partes[1].split(".")
+        v.canal = canal(c[0])
+        if c.len > 1 => v.build = c[1].to_int()
+    return v
+
+// sustituye el texto entre `antes` y `despues` (la primera vez que aparece)
+fn cambiar_entre(texto: str, antes: str, despues: str, valor: str) -> str
+    let i = texto.find(antes)
+    if i < 0 => return texto
+    let ini = i + antes.len
+    let resto = texto[ini..]
+    let j = resto.find(despues)
+    if j < 0 => return texto
+    return texto[..ini] + valor + resto[j..]
+
+fn escribir(ruta: str, texto: str, simular: bool)
+    if simular
+        print("    (simulado) escribir $ruta")
+        return
+    fs.write(ruta, texto)
+
+fn paso(msg: str) => print("\n  ▸ $msg")
+
+fn ejecutar(cmd: str) -> bool
+    print("    $cmd")
+    return os.run(cmd) == 0
+
+fn main()
+    let args = os.args()[1..]
+    var opciones: List<str> = list()
+    var resto: List<str> = list()
+    var canal_pedido = ""
+    var i = 0
+    while i < args.len
+        if args[i] == "--channel" and i + 1 < args.len
+            canal_pedido = args[i + 1]
+            i += 2
+            continue
+        if args[i].starts_with("--") => opciones.push(args[i])
+        else => resto.push(args[i])
+        i += 1
+    if resto.len == 0
+        print("uso: lich run tools/release.lich -- patch|minor|major|build|channel <c>|eol|set \"X.Y.Z Canal.N\"")
+        os.exit(1)
+    let simular = "--dry-run" in opciones
+    let raiz = path.cwd()
+    let actual = leer(fs.read(path.join(raiz, "VERSION")))
+    let cmd = resto[0]
+    var nueva = actual
+    if cmd == "patch" or cmd == "minor" or cmd == "major"
+        let sigue = actual.canal if actual.canal in list("Canary", "Pre-alpha", "Alpha", "Beta", "RC") else "Alpha"
+        let c = canal(canal_pedido) if canal_pedido != "" else sigue
+        if cmd == "major" => nueva = Version(actual.mayor + 1, 0, 0, c, 0)
+        elif cmd == "minor" => nueva = Version(actual.mayor, actual.menor + 1, 0, c, 0)
+        else => nueva = Version(actual.mayor, actual.menor, actual.parche + 1, c, 0)
+    elif cmd == "build"
+        nueva = Version(actual.mayor, actual.menor, actual.parche, actual.canal, actual.build + 1)
+    elif cmd == "channel"
+        if resto.len < 2 => falla("indica el canal: {CANALES.join(", ")}")
+        nueva = Version(actual.mayor, actual.menor, actual.parche, canal(resto[1]), 0)
+        if nueva.rango() < actual.rango() and "--force" not in opciones
+            falla("bajar de $(actual.canal) a $(nueva.canal) no es habitual; usa --force si es intencionado")
+    elif cmd == "eol"
+        nueva = Version(actual.mayor, actual.menor, actual.parche, "EOL", 0)
+    elif cmd == "set"
+        if resto.len < 2 => falla("indica la versión: set \"0.3.0 Alpha.0\"")
+        nueva = leer(resto[1])
+    else
+        falla("orden desconocida '$cmd'")
+    print("\n  Lich $actual  →  $nueva" + ("   (simulación)" if simular else ""))
+
+    let cl_ruta = path.join(raiz, "CHANGELOG.md")
+    let con_changelog = fs.exists(cl_ruta)     // opcional: si no existe, no se exige
+    var changelog = fs.read(cl_ruta) if con_changelog else ""
+    let marca = "## [Sin publicar]\n"
+    let ini = changelog.find(marca)
+    let fin = changelog[ini + marca.len..].find("\n## [") if ini >= 0 else -1
+    let pendiente = changelog[ini + marca.len..ini + marca.len + fin].trim() if ini >= 0 and fin >= 0 else ""
+    if con_changelog and (pendiente == "" or pendiente == "-") and cmd not in list("channel", "eol", "build")
+        falla("la sección [Sin publicar] del CHANGELOG está vacía: describe los cambios antes de publicar")
+
+    if "--skip-tests" not in opciones and nueva.canal != "EOL"
+        paso("ejecutando pruebas")
+        if not simular and not ejecutar("python compiler/lich.py run -q tools/run_tests.lich")
+            falla("hay pruebas fallando: no se publica la versión")
+
+    paso("actualizando números de versión")
+    escribir(path.join(raiz, "VERSION"), nueva.to_str() + "\n", simular)
+    let pkg = path.join(path.join(path.join(raiz, "editors"), "vscode"), "package.json")
+    escribir(pkg, cambiar_entre(fs.read(pkg), "\"version\": \"", "\"", nueva.semver()), simular)
+    let rt = path.join(path.join(raiz, "runtime"), "lich_rt.h")
+    escribir(rt, cambiar_entre(fs.read(rt), "#define LICH_RT_VERSION \"", "\"", nueva.to_str()), simular)
+    for cs in list("installer/Setup.cs", "installer/Launcher.cs")
+        let p = path.join(raiz, cs)
+        if fs.exists(p) => escribir(p, cambiar_entre(fs.read(p), "AssemblyVersion(\"", "\"", nueva.numerica()), simular)
+    let man = path.join(path.join(raiz, "installer"), "app.manifest")
+    escribir(man, cambiar_entre(fs.read(man), "assemblyIdentity version=\"", "\"", nueva.numerica()), simular)
+    for js in list("editors/tree-sitter-lich/package.json", "editors/tree-sitter-lich/tree-sitter.json")
+        let p = path.join(raiz, js)
+        if fs.exists(p) => escribir(p, cambiar_entre(fs.read(p), "\"version\": \"", "\"", nueva.numero()), simular)
+
+    if con_changelog => paso("actualizando CHANGELOG")
+    let hoy = datetime.now().date_str()
+    if pendiente != "" and pendiente != "-"
+        changelog = changelog.replace(marca + changelog[ini + marca.len..ini + marca.len + fin],
+                                      marca + "\n-\n\n## [$nueva] - $hoy\n" + changelog[ini + marca.len..ini + marca.len + fin])
+    else
+        changelog = changelog.replace("## [Sin publicar]\n\n-\n", "## [Sin publicar]\n\n-\n\n## [$nueva] - $hoy\n\n- Cambio de canal a $(nueva.canal).\n")
+    if con_changelog => escribir(cl_ruta, changelog, simular)
+
+    paso("generando documentación")
+    if not simular => ejecutar("python compiler/lich.py run -q tools/build_docs.lich")
+
+    if "--no-installer" not in opciones and os.is_windows()
+        paso("construyendo instaladores")
+        if not simular => ejecutar("powershell -ExecutionPolicy Bypass -File installer\\build.ps1")
+
+    if fs.is_dir(path.join(raiz, ".git")) and "--no-git" not in opciones
+        paso("guardando la versión en git")
+        if not simular
+            ejecutar("git add -A")
+            ejecutar("git commit -q -m \"Lich $nueva\"")
+            ejecutar("git tag -a v$(nueva.semver()) -m \"Lich $nueva\"")
+    print("\n  ✓ Lich $nueva lista.\n")

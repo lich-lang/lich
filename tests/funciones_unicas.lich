@@ -1,0 +1,16 @@
+// embed(), cadenas de métodos en varias líneas, regex e imágenes
+use regex
+use image
+
+fn main()
+    let datos = embed("datos_embed.txt")
+    print(datos.lines().len, datos.lines()[1])
+    let t = "  Hola Mundo  "
+        .trim()
+        .replace("Mundo", "Lich")
+        .upper()
+    print(t)
+    let fechas = regex.find_all(r"\d{4}-\d{2}-\d{2}", "del 2026-01-05 al 2026-12-06")
+    print(fechas)
+    let img = image.create(3, 2, image.rgba(10, 20, 30))
+    print(img.width, img.height, image.green(img.get(2, 1)))

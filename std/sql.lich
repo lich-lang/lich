@@ -1,0 +1,180 @@
+## sql — bases de datos SQL: SQLite, PostgreSQL y MySQL/MariaDB con un mismo API.
+##
+##     use sql
+##     fn main()
+##         let db = sql.open("tienda.db")                       // SQLite (archivo)
+##         db.exec("CREATE TABLE IF NOT EXISTS productos (id INTEGER PRIMARY KEY, nombre TEXT, precio REAL)")
+##         db.exec("INSERT INTO productos (nombre, precio) VALUES (?, ?)", list("Teclado", "25.5"))
+##         let filas = db.query("SELECT nombre, precio FROM productos WHERE precio > ?", list("10"))
+##         for i in 0..filas.count()
+##             print(filas.get(i, "nombre"), filas.float(i, "precio"))
+##         db.close()
+##
+## Direcciones:
+##     "datos.db"  "sqlite:datos.db"  "sqlite::memory:"            SQLite (sin servidor)
+##     "postgres://usuario:clave@servidor:5432/basedatos"          PostgreSQL (necesita libpq)
+##     "mysql://usuario:clave@servidor:3306/basedatos"             MySQL / MariaDB (libmysql o libmariadb)
+##
+## Usa SIEMPRE parámetros (?) para los valores que vienen del usuario: así la base de
+## datos los trata como datos y nunca como código (evita la inyección SQL).
+## Los parámetros se pasan como texto; los resultados vuelven como texto (NULL -> "")
+## y se convierten con int(), float() o bool().
+
+use data
+
+csource "lich_sql.c"
+
+extern fn lich_sql_open(url: str) -> i64
+extern fn lich_sql_open_error() -> str
+extern fn lich_sql_error(h: i64) -> str
+extern fn lich_sql_kind_id(h: i64) -> i64
+extern fn lich_sql_last_id(h: i64) -> i64
+extern fn lich_sql_columns(h: i64) -> [str]
+extern fn lich_sql_exec(h: i64, sql: str, params: [str]) -> i64
+extern fn lich_sql_query(h: i64, sql: str, params: [str], ok: *bool) -> [[str]]
+extern fn lich_sql_close(h: i64)
+
+## Resultado de una consulta: columnas y filas (todo como texto).
+class Rows
+    columns: List<str>
+    data: List<List<str>>
+
+    ## Número de filas.
+    fn count(self) -> int => self.data.len
+    ## ¿Sin filas?
+    fn is_empty(self) -> bool => self.data.len == 0
+    ## Posición de una columna por su nombre.
+    fn col(self, name: str) -> int
+        let i = self.columns.index_of(name)
+        if i < 0 => panic("la consulta no tiene la columna '$name' (columnas: {self.columns.join(", ")})")
+        return i
+    ## Celda como texto.
+    fn get(self, row: int, column: str) -> str => self.data[row][self.col(column)]
+    ## Celda como entero (0 si está vacía o no es un número).
+    fn int(self, row: int, column: str) -> int
+        let v = self.get(row, column)
+        return v.to_int() if v.is_number() else 0
+    ## Celda como decimal.
+    fn float(self, row: int, column: str) -> f64
+        let v = self.get(row, column)
+        return v.to_float() if v.is_number() else 0.0
+    ## Celda como bool (1, true, t, yes, sí).
+    fn bool(self, row: int, column: str) -> bool => self.get(row, column).lower() in list("1", "true", "t", "yes", "sí", "si")
+    ## Primera celda de la primera fila ("" si no hay filas).
+    fn first(self) -> str => self.data[0][0] if self.data.len > 0 and self.data[0].len > 0 else ""
+    ## Convierte el resultado en una tabla de data (filtrar, ordenar, agrupar, CSV, JSON...).
+    fn to_table(self) -> data.Table => data.Table(self.columns.clone(), self.data)
+    ## Imprime el resultado como una tabla alineada.
+    fn show(self, max_rows: int = 20) => self.to_table().show(max_rows)
+    fn to_str(self) -> str => "Rows({self.data.len} filas × {self.columns.len} columnas)"
+
+## Conexión a una base de datos.
+class Database
+    handle: int
+    url: str
+    ## true: un error de SQL detiene el programa con un mensaje claro (por defecto).
+    ## false: exec devuelve -1 y query un resultado vacío; consulta error().
+    strict: bool = true
+    private in_tx: bool = false
+
+    ## Ejecuta una o varias sentencias (CREATE, INSERT, UPDATE, DELETE...). Devuelve las filas afectadas.
+    fn exec(self, sql: str, params: List<str> = list()) -> int
+        let n = lich_sql_exec(self.handle, sql, params)
+        if n < 0 and self.strict => self._fail(sql)
+        return n
+
+    ## Ejecuta una consulta (SELECT) y devuelve sus filas.
+    fn query(self, sql: str, params: List<str> = list()) -> Rows
+        var ok = false
+        let filas = lich_sql_query(self.handle, sql, params, &ok)
+        if not ok and self.strict => self._fail(sql)
+        return Rows(lich_sql_columns(self.handle), filas)
+
+    ## Primer valor de una consulta ("" si no hay filas):  db.value("SELECT COUNT(*) FROM t")
+    fn value(self, sql: str, params: List<str> = list()) -> str => self.query(sql, params).first()
+
+    ## Último error de esta conexión ("" si no hubo).
+    fn error(self) -> str => lich_sql_error(self.handle)
+    ## Id de la última fila insertada (SQLite y MySQL).
+    fn last_id(self) -> int => lich_sql_last_id(self.handle)
+    ## "sqlite", "postgres" o "mysql".
+    fn kind(self) -> str
+        let k = lich_sql_kind_id(self.handle)
+        return "sqlite" if k == 1 else ("postgres" if k == 2 else "mysql")
+
+    ## Empieza una transacción: todo lo que hagas hasta commit() se guarda junto (o nada, con rollback()).
+    fn begin(self)
+        self.exec("BEGIN")
+        self.in_tx = true
+    ## Confirma la transacción.
+    fn commit(self)
+        self.exec("COMMIT")
+        self.in_tx = false
+    ## Deshace la transacción.
+    fn rollback(self)
+        self.exec("ROLLBACK")
+        self.in_tx = false
+
+    ## Tablas de la base de datos.
+    fn tables(self) -> List<str>
+        var out: List<str> = list()
+        let k = self.kind()
+        var q = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        if k == "postgres" => q = "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
+        if k == "mysql" => q = "SHOW TABLES"
+        let r = self.query(q)
+        for fila in r.data
+            out.push(fila[0])
+        return out
+
+    ## Cierra la conexión.
+    fn close(self)
+        if self.in_tx => self.rollback()
+        lich_sql_close(self.handle)
+        self.handle = 0
+
+    fn to_str(self) -> str => "Database($(self.kind()))"
+
+    fn _fail(self, sql: str)
+        let corto = sql if sql.len < 160 else sql[..160] + "…"
+        panic("error de SQL: $(self.error())\n  pista: sentencia: $corto")
+
+## Abre una base de datos. Si falla, detiene el programa explicando el motivo.
+fn open(url: str) -> Database
+    let h = lich_sql_open(url)
+    if h == 0 => panic("no se pudo abrir la base de datos '$url': $(lich_sql_open_error())")
+    return Database(h, url)
+
+## Abre una base de datos o devuelve nil (el motivo queda en open_error()).
+fn try_open(url: str) -> Database
+    let h = lich_sql_open(url)
+    if h == 0 => return nil
+    return Database(h, url)
+
+## Motivo del último fallo de try_open().
+fn open_error() -> str => lich_sql_open_error()
+
+## Escapa un texto para meterlo entre comillas simples en SQL (mejor usa parámetros ?).
+fn quote(s: str) -> str => "'" + s.replace("'", "''") + "'"
+
+test "sqlite en memoria"
+    let db = open(":memory:")
+    db.exec("CREATE TABLE p (id INTEGER PRIMARY KEY, nombre TEXT, precio REAL)")
+    db.exec("INSERT INTO p (nombre, precio) VALUES (?, ?)", list("Teclado", "25.5"))
+    db.exec("INSERT INTO p (nombre, precio) VALUES (?, ?)", list("O'Brien", "3"))
+    assert_eq(db.last_id(), 2)
+    let r = db.query("SELECT nombre, precio FROM p WHERE precio > ? ORDER BY precio", list("1"))
+    assert_eq(r.count(), 2)
+    assert_eq(r.get(0, "nombre"), "O'Brien")
+    assert_eq(r.float(1, "precio"), 25.5)
+    assert_eq(db.value("SELECT COUNT(*) FROM p").to_int(), 2)
+    assert_eq(db.tables(), list("p"))
+    db.begin()
+    db.exec("DELETE FROM p")
+    db.rollback()
+    assert_eq(db.value("SELECT COUNT(*) FROM p"), "2")
+    db.strict = false
+    assert_eq(db.exec("SELECT * FROM no_existe"), -1)
+    assert(db.error().contains("no_existe"))
+    assert_eq(r.to_table().count(), 2)
+    db.close()

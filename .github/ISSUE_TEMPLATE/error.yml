@@ -1,0 +1,60 @@
+name: 🐞 Algo no funciona
+description: El compilador, la librería o una herramienta se comporta mal.
+labels: ["error"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ¡Gracias por avisar! Cuanto más concreto, antes se arregla.
+        Antes de enviar, busca si ya existe un issue parecido.
+  - type: textarea
+    id: que
+    attributes:
+      label: ¿Qué pasa?
+      description: Describe el problema en pocas palabras.
+    validations:
+      required: true
+  - type: textarea
+    id: codigo
+    attributes:
+      label: Código mínimo que lo reproduce
+      description: El programa más corto posible que muestra el fallo.
+      render: lich
+      placeholder: |
+        fn main()
+            print("hola")
+  - type: textarea
+    id: salida
+    attributes:
+      label: Mensaje de error o salida
+      description: Copia el error completo (la caja ╭─ … ╰─) o lo que aparece en pantalla.
+      render: text
+  - type: textarea
+    id: esperado
+    attributes:
+      label: ¿Qué esperabas que pasara?
+  - type: input
+    id: version
+    attributes:
+      label: Versión
+      description: Salida de `lich version --short`
+      placeholder: "0.2.0 Alpha.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: sistema
+    attributes:
+      label: Sistema
+      options:
+        - Windows x64
+        - Windows ARM64
+        - Linux
+        - macOS
+        - Otro
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Salida de `lich doctor` (opcional)
+      render: text

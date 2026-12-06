@@ -1,0 +1,22 @@
+# Lich escritorio — aplicación de escritorio con `ui`
+use game
+use ui
+
+fn main()
+    game.open(520, 380, "Lich escritorio")
+    var contador = 0
+    var volumen: f32 = 0.5
+    var oscuro = true
+    var nombre = "Lich"
+    while game.running()
+        ui.begin(oscuro)
+        ui.title("Lich escritorio")
+        ui.label("Hola, {nombre}. Has pulsado {contador} veces.")
+        if ui.button("Pulsar")
+            contador += 1
+        volumen = ui.slider("Volumen", volumen, 0, 1)
+        oscuro = ui.checkbox("Tema oscuro", oscuro)
+        nombre = ui.textbox("Nombre", nombre)
+        ui.end()
+        game.present()
+    game.close()

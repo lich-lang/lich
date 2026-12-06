@@ -1,0 +1,232 @@
+## regex — expresiones regulares (con UTF-8, grupos con nombre, anticipación y retrospección).
+##
+##     use regex
+##     fn main()
+##         let email = regex.compile(r"(\w+)@(\w+)\.com")
+##         let m = email.find("escríbeme a ana@correo.com hoy")
+##         if m != nil
+##             print(m.text, m.group(1), m.group(2))          // ana@correo.com ana correo
+##         print(regex.replace(r"\d+", "a1b22c333", "#"))      // a#b#c#
+##         print(regex.find_all(r"[a-záéíóúñ]+", "Hola señor"))  // ["ola", "señor"]
+##
+## Sintaxis:  .  [abc]  [^a-z]  \d \w \s (y \D \W \S)  \b  ^ $  ( )  (?: )  (?<nombre> )
+##            a|b  * + ? {n} {n,} {n,m}  *? +? ??  (?= ) (?! ) (?<= ) (?<! )  \1
+## Banderas (segundo argumento de compile): "i" sin distinguir mayúsculas,
+## "m" ^ y $ en cada línea, "s" el punto incluye saltos de línea.
+## Consejo: escribe los patrones como textos crudos r"..." para no duplicar las \.
+
+csource "lich_regex.c"
+
+extern fn lich_re_compile(pat: str, flags: str) -> *void
+extern fn lich_re_error() -> str
+extern fn lich_re_free(re: *void)
+extern fn lich_re_search(re: *void, s: str, start: i64) -> bool
+extern fn lich_re_fullmatch(re: *void, s: str) -> bool
+extern fn lich_re_groups(re: *void) -> i64
+extern fn lich_re_start(re: *void, g: i64) -> i64
+extern fn lich_re_end(re: *void, g: i64) -> i64
+extern fn lich_re_group_index(re: *void, name: str) -> i64
+extern fn lich_re_group_name(re: *void, g: i64) -> str
+
+## Una coincidencia: el texto encontrado y sus grupos.
+class Match
+    text: str
+    start: i64
+    end: i64
+    spans: [i64]
+    source: str
+    names: Map<str, i64>
+
+    ## Texto del grupo `i` (0 = toda la coincidencia; "" si el grupo no participó).
+    fn group(self, i: i64) -> str
+        if i < 0 or i * 2 + 1 >= self.spans.len => return ""
+        let a = self.spans[i * 2]
+        let b = self.spans[i * 2 + 1]
+        if a < 0 or b < 0 => return ""
+        return self.source.slice(a, b)
+
+    ## Texto de un grupo con nombre:  (?<año>\d{4})  ->  m.named("año")
+    fn named(self, name: str) -> str
+        if not self.names.has(name) => return ""
+        return self.group(self.names[name])
+
+    ## Número de grupos del patrón.
+    fn count(self) -> i64 => self.spans.len / 2 - 1
+
+## Un patrón compilado (compílalo una vez y úsalo muchas: es más rápido).
+class Regex
+    handle: *void
+    pattern: str
+    names: Map<str, i64>
+
+    deinit()
+        lich_re_free(self.handle)
+
+    fn _match(self, s: str) -> Match
+        var spans: [i64] = []
+        for g in 0..lich_re_groups(self.handle) + 1
+            spans.push(lich_re_start(self.handle, g))
+            spans.push(lich_re_end(self.handle, g))
+        let a = spans[0]
+        let b = spans[1]
+        return Match(s.slice(a, b), a, b, spans, s, self.names)
+
+    ## ¿Hay alguna coincidencia en el texto?
+    fn test(self, s: str) -> bool => lich_re_search(self.handle, s, 0)
+
+    ## ¿El texto entero encaja con el patrón?
+    fn full(self, s: str) -> bool => lich_re_fullmatch(self.handle, s)
+
+    ## Primera coincidencia (nil si no hay).
+    fn find(self, s: str, desde: i64 = 0) -> Match
+        if not lich_re_search(self.handle, s, desde) => return nil
+        return self._match(s)
+
+    ## Todas las coincidencias, sin solaparse.
+    fn find_all(self, s: str) -> [Match]
+        var out: [Match] = []
+        var pos = 0
+        while pos <= s.len and lich_re_search(self.handle, s, pos)
+            let m = self._match(s)
+            out.push(m)
+            pos = m.end if m.end > m.start else m.end + 1
+        return out
+
+    ## Sólo los textos encontrados.
+    fn find_texts(self, s: str) -> [str]
+        var out: [str] = []
+        for m in self.find_all(s) => out.push(m.text)
+        return out
+
+    ## Sustituye cada coincidencia. En `repl`, $0 es la coincidencia, $1..$9 los grupos
+    ## y ${nombre} un grupo con nombre (usa un texto crudo: r"${nombre}"); $$ escribe un $.
+    fn replace(self, s: str, repl: str, max: i64 = -1) -> str
+        var partes: [str] = []
+        var pos = 0
+        var hechas = 0
+        for m in self.find_all(s)
+            if max >= 0 and hechas >= max => break
+            partes.push(s.slice(pos, m.start))
+            partes.push(_expand(m, repl))
+            pos = m.end
+            hechas += 1
+        partes.push(s.slice(pos, s.len))
+        return partes.join("")
+
+    ## Sustituye usando una función que recibe cada coincidencia.
+    fn replace_with(self, s: str, f: fn(Match) -> str) -> str
+        var partes: [str] = []
+        var pos = 0
+        for m in self.find_all(s)
+            partes.push(s.slice(pos, m.start))
+            partes.push(f(m))
+            pos = m.end
+        partes.push(s.slice(pos, s.len))
+        return partes.join("")
+
+    ## Parte el texto por las coincidencias.
+    fn split(self, s: str) -> [str]
+        var out: [str] = []
+        var pos = 0
+        for m in self.find_all(s)
+            if m.end == m.start and m.start == 0 => continue
+            out.push(s.slice(pos, m.start))
+            pos = m.end
+        out.push(s.slice(pos, s.len))
+        return out
+
+fn _expand(m: Match, repl: str) -> str
+    if not repl.contains("$") => return repl
+    var out: [str] = []
+    var i = 0
+    let n = repl.len
+    while i < n
+        let c = repl.byte(i)
+        if c == '$' and i + 1 < n
+            let d = repl.byte(i + 1)
+            if d == '$'
+                out.push("$")
+                i += 2
+                continue
+            if d >= '0' and d <= '9'
+                out.push(m.group((d - '0') as i64))
+                i += 2
+                continue
+            if d == '{'
+                let rel = repl.slice(i, n).find("}")
+                let cierre = i + rel if rel >= 0 else -1
+                if cierre > 0
+                    let nombre = repl.slice(i + 2, cierre)
+                    out.push(m.named(nombre) if not nombre.is_digit() else m.group(nombre.to_int()))
+                    i = cierre + 1
+                    continue
+        out.push(repl.slice(i, i + 1))
+        i += 1
+    return out.join("")
+
+var _error = ""
+
+## Compila un patrón. Devuelve nil si es inválido (el motivo está en regex.error()).
+fn compile(pattern: str, flags: str = "") -> Regex
+    let h = lich_re_compile(pattern, flags)
+    if h == nil
+        _error = lich_re_error()
+        return nil
+    var names: Map<str, i64> = {}
+    for g in 1..lich_re_groups(h) + 1
+        let nombre = lich_re_group_name(h, g)
+        if not nombre.is_empty() => names[nombre] = g
+    return Regex(h, pattern, names)
+
+## Motivo del último patrón inválido.
+fn error() -> str => _error
+
+fn _must(pattern: str, flags: str = "") -> Regex
+    let r = compile(pattern, flags)
+    if r == nil => panic("patrón de regex inválido '$pattern': $_error")
+    return r
+
+## Atajos para usar un patrón una sola vez.
+fn test(pattern: str, s: str) -> bool => _must(pattern).test(s)
+fn find(pattern: str, s: str) -> Match => _must(pattern).find(s)
+fn find_all(pattern: str, s: str) -> [str] => _must(pattern).find_texts(s)
+fn replace(pattern: str, s: str, repl: str) -> str => _must(pattern).replace(s, repl)
+fn split(pattern: str, s: str) -> [str] => _must(pattern).split(s)
+
+## Escapa un texto para usarlo literalmente dentro de un patrón.
+fn escape(s: str) -> str
+    var out: [str] = []
+    for i in 0..s.len
+        let c = s.slice(i, i + 1)
+        if r".^$*+?()[]{}|\/".contains(c) => out.push("\\")
+        out.push(c)
+    return out.join("")
+
+test "regex básicas"
+    assert(test(r"\d+", "abc123"))
+    assert(not test(r"^\d+$", "abc123"))
+    assert_eq(replace(r"\d+", "a1b22c333", "#"), "a#b#c#")
+    assert_eq(find_all(r"[a-záéíóúñ]+", "Hola señor"), ["ola", "señor"])
+    let m = find(r"(\w+)@(\w+)\.com", "escribe a ana@correo.com hoy")
+    assert_eq(m.text, "ana@correo.com")
+    assert_eq(m.group(1), "ana")
+    assert_eq(m.group(2), "correo")
+    assert_eq(replace(r"(\w+) (\w+)", "hola mundo", "$2 $1"), "mundo hola")
+    assert_eq(split(r",\s*", "a, b,c"), ["a", "b", "c"])
+
+test "regex avanzadas"
+    let r = compile("hola", "i")
+    assert(r.test("¡HOLA!"))
+    assert_eq(replace(r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", "un *énfasis* y a*b*c", "<em>$1</em>"), "un <em>énfasis</em> y a*b*c")
+    assert_eq(replace(r"<.+?>", "<a><b>", "X"), "XX")
+    assert_eq(replace(r"\bgato\b", "gato gatos gato", "perro"), "perro gatos perro")
+    assert(compile(r"(abc") == nil)
+    assert(error().contains(")"))
+    assert(compile(r"^(\w+)\s\1$").test("hola hola"))
+    assert_eq(compile(r"^\w", "m").find_texts("a\nb"), ["a", "b"])
+    assert(compile(r"\d{2,3}").full("123"))
+    assert(not compile(r"\d{2,3}").full("1234"))
+    assert_eq(escape("a.b*"), "a\\.b\\*")
+    let fecha = compile(r"(?<año>\d{4})-(?<mes>\d{2})").find("hoy es 2026-12")
+    assert_eq(fecha.named("año"), "2026")
+    assert_eq(compile(r"(?<año>\d{4})").replace("en 1999", r"año ${año}"), "en año 1999")

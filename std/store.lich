@@ -1,0 +1,126 @@
+## store — base de datos clave-valor en un archivo: guarda puntuaciones, ajustes,
+## usuarios o inventarios sin servidor. Cada cambio se guarda en disco al momento
+## (escritura atómica: si el programa se cierra a medias, el archivo no se corrompe).
+##
+##     use store
+##     var db = store.open("partida.db")
+##     db.set("jugador", "Ana")
+##     db.set_int("record", 1200)
+##     print(db.get("jugador"), db.get_int("record"))
+##     for k in db.keys("nivel.")        // claves que empiezan por "nivel."
+##         print(k, db.get(k))
+
+use fs
+
+class Store
+    path: str
+    data: Map<str, str>
+    autosave: bool = true
+
+    ## Valor de texto ("" o el valor por defecto si no existe).
+    fn get(self, key: str, default: str = "") -> str => self.data.get(key, default)
+    ## Valor entero.
+    fn get_int(self, key: str, default: int = 0) -> int
+        let v = self.data.get(key, "")
+        return v.to_int() if v.is_number() else default
+    ## Valor decimal.
+    fn get_float(self, key: str, default: f64 = 0.0) -> f64
+        let v = self.data.get(key, "")
+        return v.to_float() if v.is_number() else default
+    ## Valor lógico.
+    fn get_bool(self, key: str, default: bool = false) -> bool
+        let v = self.data.get(key, "")
+        return v == "true" if v != "" else default
+
+    fn set(self, key: str, value: str)
+        self.data[key] = value
+        if self.autosave => self.save()
+    fn set_int(self, key: str, value: int) => self.set(key, value.to_str())
+    fn set_float(self, key: str, value: f64) => self.set(key, value.to_str())
+    fn set_bool(self, key: str, value: bool) => self.set(key, "true" if value else "false")
+
+    ## Suma n a un contador y devuelve el nuevo valor.
+    fn incr(self, key: str, n: int = 1) -> int
+        let v = self.get_int(key) + n
+        self.set_int(key, v)
+        return v
+
+    fn has(self, key: str) -> bool => self.data.has(key)
+
+    ## Borra una clave. Devuelve true si existía.
+    fn delete(self, key: str) -> bool
+        let ok = self.data.remove(key)
+        if ok and self.autosave => self.save()
+        return ok
+
+    ## Claves (opcionalmente sólo las que empiezan por un prefijo), ordenadas.
+    fn keys(self, prefix: str = "") -> [str]
+        var out: [str] = []
+        for k in self.data.keys()
+            if k.starts_with(prefix) => out.push(k)
+        out.sort()
+        return out
+
+    fn count(self) -> int => self.data.len
+
+    ## Borra todo.
+    fn clear(self)
+        self.data.clear()
+        if self.autosave => self.save()
+
+    ## Escribe el archivo (normalmente no hace falta: autosave).
+    fn save(self) -> bool
+        var out = "# store de Lich — clave=valor\n"
+        for k in self.keys()
+            out += _esc(k) + "=" + _esc(self.data[k]) + "\n"
+        let tmp = self.path + ".tmp"
+        if not fs.write(tmp, out) => return false
+        fs.remove(self.path)
+        return fs.rename(tmp, self.path)
+
+    fn to_str(self) -> str => "Store($self.path, {self.data.len} claves)"
+
+fn _esc(s: str) -> str => s.replace("\\", "\\\\").replace("\n", "\\n").replace("=", "\\e")
+
+fn _unesc(s: str) -> str
+    var out = ""
+    var i = 0
+    while i < s.len
+        let c = s[i]
+        if c == '\\' and i + 1 < s.len
+            let n = s[i + 1]
+            if n == 'n' => out += "\n"
+            elif n == 'e' => out += "="
+            else => out += "\\"
+            i += 2
+            continue
+        out += s[i..i + 1]
+        i += 1
+    return out
+
+## Abre (o crea) una base de datos en un archivo.
+fn open(path: str) -> Store
+    var db = Store(path, map())
+    if fs.exists(path)
+        for line in fs.read(path).lines()
+            if line.starts_with("#") or line.trim() == "" => continue
+            let k = line.find("=")
+            if k > 0 => db.data[_unesc(line[..k])] = _unesc(line[k + 1..])
+    return db
+
+test "store"
+    let p = "_prueba_store.db"
+    fs.remove(p)
+    var db = open(p)
+    db.set("nombre", "Ana = jefa\nsegunda línea")
+    db.set_int("record", 10)
+    assert_eq(db.incr("record", 5), 15)
+    db.set_bool("sonido", true)
+    let db2 = open(p)
+    assert_eq(db2.get("nombre"), "Ana = jefa\nsegunda línea")
+    assert_eq(db2.get_int("record"), 15)
+    assert(db2.get_bool("sonido"))
+    assert_eq(db2.keys().len, 3)
+    assert(db2.delete("record"))
+    assert_eq(open(p).count(), 2)
+    fs.remove(p)

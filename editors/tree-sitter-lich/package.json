@@ -1,0 +1,17 @@
+{
+  "name": "tree-sitter-lich",
+  "version": "0.1.0",
+  "description": "Gram?tica tree-sitter del lenguaje Lich",
+  "license": "MIT",
+  "main": "bindings/node",
+  "keywords": ["tree-sitter", "lich", "parser"],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test",
+    "wasm": "tree-sitter build --wasm -o lich.wasm"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.27.2"
+  }
+}
+

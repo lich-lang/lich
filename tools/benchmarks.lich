@@ -1,0 +1,158 @@
+// Banco de pruebas de rendimiento: Lich frente a C, C#, JavaScript y Python.
+//
+//   lich run tools/benchmarks.lich                 -> muestra la tabla
+//   lich run tools/benchmarks.lich -- --docs       -> además la escribe en docs/19-rendimiento.md
+//
+// Programas: examples/benchmark/bench.{lich,c,cs,js,py} (mismo algoritmo y tamaños).
+// Cada uno se ejecuta 3 veces y se toma el mejor tiempo de cada prueba. Antes de
+// comparar se comprueba que todos los lenguajes calculan exactamente lo mismo.
+use process
+use fs
+use path
+use os
+use text
+
+const PRUEBAS = ["fib", "criba", "floats", "textos", "mapa", "ordenar"]
+const DESCRIPCION = ["fib(32) recursivo (llamadas a funciones)", "criba de primos hasta 5 M (listas y bucles)",
+                     "suma de 20 M decimales (cálculo numérico)", "300 000 números a texto unidos (textos y memoria)",
+                     "500 000 inserciones y búsquedas (mapas / diccionarios)", "ordenar 1 M enteros pseudoaleatorios"]
+const REPETICIONES = 3
+
+class Lenguaje
+    nombre: str
+    orden: str
+    nota: str
+    tiempos: Map<str, f64>
+    resultados: Map<str, str>
+    ok: bool = false
+
+fn ejecutar(orden: str) -> process.Result => process.run(orden)
+
+fn hay(programa: str) -> bool
+    let r = process.run(("where " if os.is_windows() else "which ") + programa)
+    return r.ok()
+
+fn medir(l: Lenguaje)
+    for vuelta in 0..REPETICIONES
+        let r = ejecutar(l.orden)
+        if not r.ok()
+            eprint("  ✗ $(l.nombre): no se pudo ejecutar ($(l.orden))\n$(r.output)")
+            return
+        for linea in r.output.lines()
+            let igual = linea.find("=")
+            let punto = linea.find(";")
+            if igual <= 0 or punto <= igual => continue
+            let prueba = linea[..igual]
+            let ms = linea[igual + 1..punto].to_float()
+            l.resultados[prueba] = linea[punto + 1..].trim()
+            if not l.tiempos.has(prueba) or ms < l.tiempos[prueba] => l.tiempos[prueba] = ms
+    l.ok = true
+
+fn ms_texto(ms: f64) -> str
+    if ms >= 100 => return "{ms:.0} ms"
+    if ms >= 10 => return "{ms:.1} ms"
+    return "{ms:.2} ms"
+
+fn main()
+    let raiz = path.cwd()
+    let bench = path.join(raiz, "examples/benchmark")
+    if not fs.exists(path.join(bench, "bench.lich"))
+        eprint("ejecútalo desde la carpeta de Lich")
+        os.exit(1)
+    let tmp = path.join(os.env("TEMP") if os.is_windows() else "/tmp", "lich-bench")
+    fs.mkdir(tmp)
+    let exe = ".exe" if os.is_windows() else ""
+    let lich = "python \"" + path.join(raiz, "compiler/lich.py") + "\"" if fs.exists(path.join(raiz, "compiler/lich.py")) else "lich"
+    let zig = hay("zig")
+    // PROCESSOR_IDENTIFIER dice la CPU real aunque este proceso corra emulado (x64 en ARM)
+    let arm = os.env("PROCESSOR_IDENTIFIER").contains("ARM") or os.env("PROCESSOR_ARCHITECTURE") == "ARM64"
+    let objetivo = " --target windows-arm64" if zig and arm and os.is_windows() else ""
+    var lenguajes: [Lenguaje] = []
+
+    print("Compilando…")
+    let b_lich = path.join(tmp, "bench_lich" + exe)
+    if ejecutar(lich + " build --release" + objetivo + " \"" + path.join(bench, "bench.lich") + "\" -o \"" + b_lich + "\"").ok()
+        lenguajes.push(Lenguaje("Lich", "\"" + b_lich + "\"", "release" + (", ARM64 nativo" if objetivo != "" else ""), {}, {}))
+    let b_c = path.join(tmp, "bench_c" + exe)
+    let cc = ("zig cc -target aarch64-windows-gnu" if objetivo != "" else "zig cc") if zig else "gcc"
+    if ejecutar(cc + " -O2 \"" + path.join(bench, "bench.c") + "\" -o \"" + b_c + "\"").ok()
+        lenguajes.push(Lenguaje("C", "\"" + b_c + "\"", "-O2" + (", ARM64 nativo" if objetivo != "" else ""), {}, {}))
+    let csc = os.env("WINDIR") + "\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"
+    let b_cs = path.join(tmp, "bench_cs.exe")
+    if os.is_windows() and fs.exists(csc) and ejecutar("\"" + csc + "\" /nologo /optimize+ /out:\"" + b_cs + "\" \"" + path.join(bench, "bench.cs") + "\"").ok()
+        lenguajes.push(Lenguaje("C#", "\"" + b_cs + "\"", ".NET Framework 4, JIT", {}, {}))
+    if hay("node")
+        lenguajes.push(Lenguaje("JavaScript", "node \"" + path.join(bench, "bench.js") + "\"", "Node.js (V8, JIT)", {}, {}))
+    if hay("python")
+        lenguajes.push(Lenguaje("Python", "python \"" + path.join(bench, "bench.py") + "\"", "CPython", {}, {}))
+
+    print("Midiendo ($REPETICIONES vueltas por lenguaje, mejor tiempo)…")
+    for l in lenguajes
+        print("  · $(l.nombre)")
+        medir(l)
+
+    // todos deben calcular lo mismo
+    var referencia: Lenguaje = nil
+    for l in lenguajes
+        if l.ok and referencia == nil => referencia = l
+    if referencia == nil
+        eprint("ningún lenguaje se pudo ejecutar")
+        os.exit(1)
+    var coinciden = true
+    for l in lenguajes
+        if not l.ok => continue
+        for p in PRUEBAS
+            if l.resultados.get(p, "?") != referencia.resultados.get(p, "?")
+                eprint("  ✗ $(l.nombre) da otro resultado en $p: $(l.resultados.get(p, "?")) (se esperaba $(referencia.resultados.get(p, "?")))")
+                coinciden = false
+    if coinciden => print("  ✓ todos los lenguajes calculan los mismos resultados")
+
+    // tabla en Markdown
+    var cab = "| Prueba |"
+    var sep = "|---|"
+    for l in lenguajes
+        if l.ok
+            cab += " $(l.nombre) |"
+            sep += "---|"
+    var filas: [str] = [cab, sep]
+    for i in 0..PRUEBAS.len
+        let p = PRUEBAS[i]
+        var fila = "| $(DESCRIPCION[i]) |"
+        for l in lenguajes
+            if not l.ok => continue
+            let t = l.tiempos.get(p, -1.0)
+            fila += " **$(ms_texto(t))** |" if l.nombre == "Lich" else " $(ms_texto(t)) |"
+        filas.push(fila)
+    // total y factor frente a C
+    var total_c = 0.0
+    for l in lenguajes
+        if l.nombre == "C"
+            for p in PRUEBAS => total_c += l.tiempos.get(p, 0.0)
+    var fila_total = "| **Total** |"
+    var fila_factor = "| Veces más lento que C |"
+    for l in lenguajes
+        if not l.ok => continue
+        var total = 0.0
+        for p in PRUEBAS => total += l.tiempos.get(p, 0.0)
+        fila_total += " **$(ms_texto(total))** |"
+        fila_factor += (" ×{total / total_c:.2} |" if total_c > 0 else " — |")
+    filas.push(fila_total)
+    filas.push(fila_factor)
+    var notas: [str] = []
+    for l in lenguajes
+        if l.ok => notas.push("$(l.nombre): $(l.nota)")
+    let cpu = os.env("PROCESSOR_IDENTIFIER")
+    let tabla = filas.join("\n") + "\n\n*Equipo: " + (cpu if cpu != "" else os.platform()) + " · " + notas.join(" · ") + ".*\n"
+    print("\n" + tabla)
+
+    for a in os.args()
+        if a == "--docs"
+            let doc = path.join(raiz, "docs/19-rendimiento.md")
+            let md = fs.read(doc)
+            let ini = md.find("<!-- bench:inicio -->")
+            let fin = md.find("<!-- bench:fin -->")
+            if ini < 0 or fin < 0
+                eprint("docs/19-rendimiento.md no tiene las marcas <!-- bench:inicio --> y <!-- bench:fin -->")
+                os.exit(1)
+            fs.write(doc, md[..ini + "<!-- bench:inicio -->".len] + "\n" + tabla + md[fin..])
+            print("✓ tabla actualizada en docs/19-rendimiento.md")

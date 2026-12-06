@@ -1,0 +1,266 @@
+﻿## vulkan — gráficos de alto rendimiento con Vulkan (GPU moderna).
+##
+## Carga Vulkan al ejecutar: no necesitas el SDK para compilar. Si el equipo no
+## tiene Vulkan, available() devuelve false y error() explica por qué.
+##
+##     use vulkan as vk
+##     fn main()
+##         if not vk.available()
+##             print("Sin Vulkan:", vk.error())
+##             return
+##         vk.open(800, 600, "Hola Vulkan")
+##         while vk.running()
+##             if vk.begin(vk.rgb(20, 20, 30))
+##                 vk.rect(100, 100, 200, 120, vk.rgb(124, 92, 255))
+##                 vk.text(20, 20, "FPS {vk.fps():.0}", 18, vk.WHITE)
+##                 vk.end()
+##         vk.close()
+##
+## Formas suavizadas en la GPU (antialiasing y transparencia), sin escribir shaders:
+##     vk.round_rect(40, 40, 300, 160, 18, vk.VIOLET)
+##     vk.circle(400, 300, 60, vk.rgba(255, 255, 255, 120))
+##     vk.line(10, 10, 300, 200, 6, vk.RED)
+##     vk.circle(400, 300, 80, vk.WHITE, 3)          // sólo el contorno (grosor 3)
+## Sus shaders los genera Lich al vuelo con el módulo `spirv` (ver std/spirv.lich).
+##
+## Shaders propios: compila GLSL a SPIR-V con glslc (Vulkan SDK) o constrúyelos con
+## el módulo `spirv`, y crea un
+## pipeline con pipeline("a.vert.spv", "a.frag.spv"). Los shaders reciben 32
+## números (vk.param(i, valor)) como push constants de 128 bytes.
+##
+## Colores en formato 0xRRGGBBAA (igual que std/game).
+
+use spirv
+
+csource "lich_vulkan.c"
+link "gdi32"
+link "user32"
+
+extern fn lich_vk_available() -> bool
+extern fn lich_vk_error() -> str
+extern fn lich_vk_devices() -> [str]
+extern fn lich_vk_open(w: i64, h: i64, title: str) -> bool
+extern fn lich_vk_running() -> bool
+extern fn lich_vk_vsync(on: bool)
+extern fn lich_vk_begin(color: u32) -> bool
+extern fn lich_vk_rect(x: f64, y: f64, w: f64, h: f64, color: u32)
+extern fn lich_vk_text(x: f64, y: f64, s: str, size: f64, color: u32)
+extern fn lich_vk_end()
+extern fn lich_vk_close()
+extern fn lich_vk_pipeline(vert: str, frag: str, blend: bool) -> i64
+extern fn lich_vk_pipeline_words(vert: [u32], frag: [u32], blend: bool) -> i64
+extern fn lich_vk_param(i: i64, v: f64)
+extern fn lich_vk_draw(id: i64, vertices: i64)
+extern fn lich_vk_width() -> i64
+extern fn lich_vk_height() -> i64
+extern fn lich_vk_dt() -> f64
+extern fn lich_vk_time() -> f64
+extern fn lich_vk_fps() -> f64
+extern fn lich_vk_gpu() -> str
+extern fn lich_vk_key(k: i64) -> bool
+extern fn lich_vk_mouse_x() -> f64
+extern fn lich_vk_mouse_y() -> f64
+extern fn lich_vk_mouse_down(b: i64) -> bool
+
+const WHITE: u32 = 0xFFFFFFFF
+const BLACK: u32 = 0x000000FF
+const RED: u32 = 0xE5484DFF
+const GREEN: u32 = 0x46A758FF
+const BLUE: u32 = 0x3E63DDFF
+const VIOLET: u32 = 0x7C5CFFFF
+const GRAY: u32 = 0x8B8D98FF
+
+## Teclas (códigos virtuales de Windows).
+const KEY_LEFT = 37
+const KEY_UP = 38
+const KEY_RIGHT = 39
+const KEY_DOWN = 40
+const KEY_SPACE = 32
+const KEY_ENTER = 13
+
+## Color con transparencia (a: 0 transparente .. 255 opaco).
+fn rgba(r: i64, g: i64, b: i64, a: i64) -> u32 => ((r as u32 & 255) << 24) | ((g as u32 & 255) << 16) | ((b as u32 & 255) << 8) | (a as u32 & 255)
+
+## Color a partir de rojo, verde y azul (0..255).
+fn rgb(r: i64, g: i64, b: i64) -> u32 => ((r as u32 & 255) << 24) | ((g as u32 & 255) << 16) | ((b as u32 & 255) << 8) | 255
+
+## ¿Hay Vulkan y al menos una GPU compatible?
+fn available() -> bool => lich_vk_available()
+## Motivo por el que algo falló (vacío si todo fue bien).
+fn error() -> str => lich_vk_error()
+## GPUs con Vulkan: nombre, tipo y versión de la API.
+fn devices() -> [str] => lich_vk_devices()
+
+## Abre una ventana con Vulkan. Devuelve false (y rellena error()) si no se pudo.
+fn open(w: i64, h: i64, title: str) -> bool
+    _formas = -1
+    return lich_vk_open(w, h, title)
+## Procesa los eventos; false cuando el usuario cierra la ventana (o pulsa Esc).
+fn running() -> bool => lich_vk_running()
+## Sincronización vertical (true por defecto: sin tearing, ~60 FPS).
+fn vsync(on: bool) => lich_vk_vsync(on)
+## Empieza un fotograma limpiando la pantalla. Si devuelve false, salta el fotograma.
+fn begin(color: u32) -> bool => lich_vk_begin(color)
+## Rectángulo relleno (con transparencia si el color la tiene: vk.rgba(...)).
+fn rect(x: f64, y: f64, w: f64, h: f64, color: u32)
+    if (color & 255) == 255
+        lich_vk_rect(x, y, w, h, color)          // opaco: el camino más rápido
+    else
+        _forma(x, y, x + w, y + h, 0, 0, color, x + w / 2, y + h / 2, w / 2, h / 2, 0)
+## Texto (tamaño en píxeles).
+fn text(x: f64, y: f64, s: str, size: f64, color: u32) => lich_vk_text(x, y, s, size, color)
+## Termina el fotograma y lo muestra.
+fn end() => lich_vk_end()
+## Cierra la ventana y libera la GPU.
+fn close() => lich_vk_close()
+
+## Pipeline gráfico con tus shaders SPIR-V (archivos .spv). Devuelve su id o -1.
+fn pipeline(vert_spv: str, frag_spv: str, blend: bool = true) -> i64 => lich_vk_pipeline(vert_spv, frag_spv, blend)
+## Pipeline a partir de las palabras SPIR-V en memoria.
+fn pipeline_words(vert: [u32], frag: [u32], blend: bool = true) -> i64 => lich_vk_pipeline_words(vert, frag, blend)
+## Valor i (0..31) de los push constants que reciben los shaders.
+fn param(i: i64, v: f64) => lich_vk_param(i, v)
+## Dibuja `vertices` vértices (triángulos) con un pipeline.
+fn draw(id: i64, vertices: i64) => lich_vk_draw(id, vertices)
+
+fn width() -> i64 => lich_vk_width()
+fn height() -> i64 => lich_vk_height()
+## Segundos del último fotograma.
+fn dt() -> f64 => lich_vk_dt()
+## Segundos desde open().
+fn time() -> f64 => lich_vk_time()
+fn fps() -> f64 => lich_vk_fps()
+## Nombre de la GPU en uso.
+fn gpu() -> str => lich_vk_gpu()
+fn key(code: i64) -> bool => lich_vk_key(code)
+fn mouse_x() -> f64 => lich_vk_mouse_x()
+fn mouse_y() -> f64 => lich_vk_mouse_y()
+## Botón del ratón: 0 izquierdo, 1 derecho, 2 central.
+fn mouse_down(b: i64) -> bool => lich_vk_mouse_down(b)
+
+# ---------------------------------------------------------------- formas suavizadas
+var _formas: i64 = -1
+
+fn _forma(x0: f64, y0: f64, x1: f64, y1: f64, tipo: f64, grosor: f64, c: u32, a0: f64, a1: f64, a2: f64, a3: f64, radio: f64)
+    if _formas < 0
+        _formas = pipeline_words(spirv.shapes_vertex(), spirv.shapes_fragment(), true)
+        if _formas < 0 => return
+    let m = grosor / 2 + 1.5                 // margen para el borde suavizado
+    param(0, x0 - m)
+    param(1, y0 - m)
+    param(2, x1 + m)
+    param(3, y1 + m)
+    param(4, width() as f64)
+    param(5, height() as f64)
+    param(6, tipo)
+    param(7, grosor)
+    param(8, ((c >> 24) & 255) as f64 / 255.0)
+    param(9, ((c >> 16) & 255) as f64 / 255.0)
+    param(10, ((c >> 8) & 255) as f64 / 255.0)
+    param(11, (c & 255) as f64 / 255.0)
+    param(12, a0)
+    param(13, a1)
+    param(14, a2)
+    param(15, a3)
+    param(16, radio)
+    draw(_formas, 6)
+
+## Rectángulo con esquinas redondeadas. grosor > 0 dibuja sólo el contorno.
+fn round_rect(x: f64, y: f64, w: f64, h: f64, radius: f64, color: u32, grosor: f64 = 0)
+    let r = min(radius, min(w, h) / 2)
+    _forma(x, y, x + w, y + h, 0, grosor, color, x + w / 2, y + h / 2, w / 2, h / 2, r)
+
+## Círculo de centro (x, y). grosor > 0 dibuja un anillo.
+fn circle(x: f64, y: f64, r: f64, color: u32, grosor: f64 = 0)
+    _forma(x - r, y - r, x + r, y + r, 1, grosor, color, x, y, x, y, r)
+
+## Línea gruesa con extremos redondeados.
+fn line(x1: f64, y1: f64, x2: f64, y2: f64, thick: f64, color: u32)
+    let r = thick / 2
+    _forma(min(x1, x2) - r, min(y1, y2) - r, max(x1, x2) + r, max(y1, y2) + r, 1, 0, color, x1, y1, x2, y2, r)
+
+# ---------------------------------------------------------------- efectos incluidos
+# Generados con el módulo spirv (tools/spirv_builtin.lich): no hace falta el Vulkan SDK.
+
+## Pipeline de plasma animado a pantalla completa: dibújalo con draw(id, 3).
+## param(0, tiempo) y param(4..6, tinte r g b).
+fn plasma() -> i64
+    let id = pipeline_words(spv_fullscreen(), spv_plasma(), false)
+    param(4, 1.0)
+    param(5, 1.0)
+    param(6, 1.0)
+    return id
+
+## SPIR-V incluido: triángulo que cubre la ventana (shader de vértices).
+fn spv_fullscreen() -> [u32]
+    return [
+        0x07230203, 0x00010000, 0x00000000, 0x00000021, 0x00000000, 0x00020011, 0x00000001, 0x0003000E,
+        0x00000000, 0x00000001, 0x0008000F, 0x00000000, 0x0000000D, 0x6E69616D, 0x00000000, 0x0000000A,
+        0x0000000B, 0x0000000C, 0x00040047, 0x0000000A, 0x0000000B, 0x0000002A, 0x00040047, 0x0000000B,
+        0x0000000B, 0x00000000, 0x00040047, 0x0000000C, 0x0000001E, 0x00000000, 0x00020013, 0x00000001,
+        0x00030021, 0x00000002, 0x00000001, 0x00040015, 0x00000003, 0x00000020, 0x00000001, 0x00030016,
+        0x00000004, 0x00000020, 0x00040017, 0x00000005, 0x00000004, 0x00000002, 0x00040017, 0x00000006,
+        0x00000004, 0x00000004, 0x00040020, 0x00000007, 0x00000001, 0x00000003, 0x00040020, 0x00000008,
+        0x00000003, 0x00000006, 0x00040020, 0x00000009, 0x00000003, 0x00000005, 0x0004002B, 0x00000003,
+        0x0000000E, 0x00000001, 0x0004002B, 0x00000003, 0x0000000F, 0x00000002, 0x0004002B, 0x00000004,
+        0x00000010, 0x00000000, 0x0004002B, 0x00000004, 0x00000011, 0x3F800000, 0x0004002B, 0x00000004,
+        0x00000012, 0x40000000, 0x0004003B, 0x00000007, 0x0000000A, 0x00000001, 0x0004003B, 0x00000008,
+        0x0000000B, 0x00000003, 0x0004003B, 0x00000009, 0x0000000C, 0x00000003, 0x00050036, 0x00000001,
+        0x0000000D, 0x00000000, 0x00000002, 0x000200F8, 0x00000013, 0x0004003D, 0x00000003, 0x00000014,
+        0x0000000A, 0x000500C4, 0x00000003, 0x00000015, 0x00000014, 0x0000000E, 0x000500C7, 0x00000003,
+        0x00000016, 0x00000015, 0x0000000F, 0x000500C7, 0x00000003, 0x00000017, 0x00000014, 0x0000000F,
+        0x0004006F, 0x00000004, 0x00000018, 0x00000016, 0x0004006F, 0x00000004, 0x00000019, 0x00000017,
+        0x00050050, 0x00000005, 0x0000001A, 0x00000018, 0x00000019, 0x0003003E, 0x0000000C, 0x0000001A,
+        0x0005008E, 0x00000005, 0x0000001B, 0x0000001A, 0x00000012, 0x00050051, 0x00000004, 0x0000001C,
+        0x0000001B, 0x00000000, 0x00050051, 0x00000004, 0x0000001D, 0x0000001B, 0x00000001, 0x00050083,
+        0x00000004, 0x0000001E, 0x0000001C, 0x00000011, 0x00050083, 0x00000004, 0x0000001F, 0x0000001D,
+        0x00000011, 0x00070050, 0x00000006, 0x00000020, 0x0000001E, 0x0000001F, 0x00000010, 0x00000011,
+        0x0003003E, 0x0000000B, 0x00000020, 0x000100FD, 0x00010038
+    ]
+
+## SPIR-V incluido: efecto plasma animado (shader de fragmentos).
+fn spv_plasma() -> [u32]
+    return [
+        0x07230203, 0x00010000, 0x00000000, 0x0000003F, 0x00000000, 0x00020011, 0x00000001, 0x0006000B,
+        0x00000001, 0x4C534C47, 0x6474732E, 0x3035342E, 0x00000000, 0x0003000E, 0x00000000, 0x00000001,
+        0x0007000F, 0x00000004, 0x00000012, 0x6E69616D, 0x00000000, 0x0000000F, 0x00000010, 0x00030010,
+        0x00000012, 0x00000007, 0x00040047, 0x0000000F, 0x0000001E, 0x00000000, 0x00040047, 0x00000010,
+        0x0000001E, 0x00000000, 0x00040047, 0x00000009, 0x00000006, 0x00000010, 0x00030047, 0x0000000A,
+        0x00000002, 0x00050048, 0x0000000A, 0x00000000, 0x00000023, 0x00000000, 0x00020013, 0x00000002,
+        0x00030021, 0x00000003, 0x00000002, 0x00040015, 0x00000004, 0x00000020, 0x00000001, 0x00040015,
+        0x00000005, 0x00000020, 0x00000000, 0x00030016, 0x00000006, 0x00000020, 0x00040017, 0x00000007,
+        0x00000006, 0x00000002, 0x00040017, 0x00000008, 0x00000006, 0x00000004, 0x0004002B, 0x00000005,
+        0x00000013, 0x00000008, 0x0004002B, 0x00000004, 0x00000014, 0x00000000, 0x0004002B, 0x00000004,
+        0x00000015, 0x00000001, 0x0004001C, 0x00000009, 0x00000008, 0x00000013, 0x0003001E, 0x0000000A,
+        0x00000009, 0x00040020, 0x0000000B, 0x00000009, 0x0000000A, 0x00040020, 0x0000000C, 0x00000009,
+        0x00000008, 0x00040020, 0x0000000D, 0x00000001, 0x00000007, 0x00040020, 0x0000000E, 0x00000003,
+        0x00000008, 0x0004002B, 0x00000006, 0x00000016, 0x3F000000, 0x0004002B, 0x00000006, 0x00000017,
+        0x3F800000, 0x0004002B, 0x00000006, 0x00000018, 0x41200000, 0x0004002B, 0x00000006, 0x00000019,
+        0x41000000, 0x0004002B, 0x00000006, 0x0000001A, 0x40C00000, 0x0004002B, 0x00000006, 0x0000001B,
+        0x3FA66666, 0x0004002B, 0x00000006, 0x0000001C, 0x3F333333, 0x0004003B, 0x0000000D, 0x0000000F,
+        0x00000001, 0x0004003B, 0x0000000E, 0x00000010, 0x00000003, 0x0004003B, 0x0000000B, 0x00000011,
+        0x00000009, 0x00050036, 0x00000002, 0x00000012, 0x00000000, 0x00000003, 0x000200F8, 0x0000001D,
+        0x0004003D, 0x00000007, 0x0000001E, 0x0000000F, 0x00060041, 0x0000000C, 0x0000001F, 0x00000011,
+        0x00000014, 0x00000014, 0x0004003D, 0x00000008, 0x00000020, 0x0000001F, 0x00060041, 0x0000000C,
+        0x00000021, 0x00000011, 0x00000014, 0x00000015, 0x0004003D, 0x00000008, 0x00000022, 0x00000021,
+        0x00050051, 0x00000006, 0x00000023, 0x00000020, 0x00000000, 0x00050051, 0x00000006, 0x00000024,
+        0x0000001E, 0x00000000, 0x00050051, 0x00000006, 0x00000025, 0x0000001E, 0x00000001, 0x00050085,
+        0x00000006, 0x00000026, 0x00000024, 0x00000018, 0x00050081, 0x00000006, 0x00000027, 0x00000026,
+        0x00000023, 0x0006000C, 0x00000006, 0x00000028, 0x00000001, 0x0000000D, 0x00000027, 0x00050085,
+        0x00000006, 0x00000029, 0x00000028, 0x00000016, 0x00050081, 0x00000006, 0x0000002A, 0x00000029,
+        0x00000016, 0x00050051, 0x00000006, 0x0000002B, 0x00000022, 0x00000000, 0x00050085, 0x00000006,
+        0x0000002C, 0x0000002A, 0x0000002B, 0x00050085, 0x00000006, 0x0000002D, 0x00000025, 0x00000019,
+        0x00050085, 0x00000006, 0x0000002E, 0x00000023, 0x0000001B, 0x00050083, 0x00000006, 0x0000002F,
+        0x0000002D, 0x0000002E, 0x0006000C, 0x00000006, 0x00000030, 0x00000001, 0x0000000D, 0x0000002F,
+        0x00050085, 0x00000006, 0x00000031, 0x00000030, 0x00000016, 0x00050081, 0x00000006, 0x00000032,
+        0x00000031, 0x00000016, 0x00050051, 0x00000006, 0x00000033, 0x00000022, 0x00000001, 0x00050085,
+        0x00000006, 0x00000034, 0x00000032, 0x00000033, 0x00050081, 0x00000006, 0x00000035, 0x00000024,
+        0x00000025, 0x00050085, 0x00000006, 0x00000036, 0x00000035, 0x0000001A, 0x00050085, 0x00000006,
+        0x00000037, 0x00000023, 0x0000001C, 0x00050081, 0x00000006, 0x00000038, 0x00000036, 0x00000037,
+        0x0006000C, 0x00000006, 0x00000039, 0x00000001, 0x0000000D, 0x00000038, 0x00050085, 0x00000006,
+        0x0000003A, 0x00000039, 0x00000016, 0x00050081, 0x00000006, 0x0000003B, 0x0000003A, 0x00000016,
+        0x00050051, 0x00000006, 0x0000003C, 0x00000022, 0x00000002, 0x00050085, 0x00000006, 0x0000003D,
+        0x0000003B, 0x0000003C, 0x00070050, 0x00000008, 0x0000003E, 0x0000002C, 0x00000034, 0x0000003D,
+        0x00000017, 0x0003003E, 0x00000010, 0x0000003E, 0x000100FD, 0x00010038
+    ]
+

@@ -1,0 +1,359 @@
+# json — leer y escribir JSON.
+#
+#   use json
+#   let v = json.parse("{\"nombre\": \"Ana\", \"edad\": 31, \"tags\": [\"a\", \"b\"]}")
+#   print(v.get("nombre").as_str())          # Ana
+#   print(v.get("tags").at(1).as_str())       # b
+#
+#   var o = json.object()
+#   o.set("ok", json.bool(true))
+#   o.set("lista", json.array_of([json.num(1), json.num(2)]))
+#   print(o.stringify())                      # {"ok":true,"lista":[1,2]}
+
+enum Kind
+    Null
+    Bool
+    Number
+    String
+    Array
+    Object
+
+struct Value
+    kind: Kind = Kind.Null
+    b: bool
+    n: f64
+    s: str
+    items: [Value]
+    keys: [str]
+
+    # ---------------------------------------------------------- consultas
+    fn is_null(self) -> bool => self.kind == .Null
+    fn is_object(self) -> bool => self.kind == .Object
+    fn is_array(self) -> bool => self.kind == .Array
+    fn is_string(self) -> bool => self.kind == .String
+    fn is_number(self) -> bool => self.kind == .Number
+    fn is_bool(self) -> bool => self.kind == .Bool
+
+    ## Elementos de un array o pares de un objeto.
+    fn len(self) -> i64 => self.items.len
+
+    ## Valor de una clave de un objeto (Null si no existe).
+    fn get(self, key: str) -> Value
+        if self.kind == .Object
+            for i, k in self.keys
+                if k == key => return self.items[i]
+        return Value()
+
+    fn has(self, key: str) -> bool => self.kind == .Object and self.keys.contains(key)
+
+    ## Elemento i de un array (Null si no existe).
+    fn at(self, i: i64) -> Value
+        if self.kind == .Array and i >= 0 and i < self.items.len => return self.items[i]
+        return Value()
+
+    ## Ruta con puntos: v.path("usuario.direccion.ciudad") o "items.0.nombre"
+    fn path(self, p: str) -> Value
+        var cur = *self
+        let parts = p.split(".")
+        defer parts.free()
+        for part in parts
+            if cur.kind == .Array and part.is_digit()
+                cur = cur.at(part.to_int())
+            else
+                cur = cur.get(part)
+        return cur
+
+    fn as_str(self) -> str => self.s if self.kind == .String else (self.stringify() if self.kind != .Null else "")
+    fn as_float(self) -> f64 => self.n if self.kind == .Number else (self.s.to_float() if self.kind == .String else 0.0)
+    fn as_int(self) -> i64 => self.as_float() as i64
+    fn as_bool(self) -> bool => self.b if self.kind == .Bool else (self.n != 0 if self.kind == .Number else false)
+    fn str_or(self, d: str) -> str => self.s if self.kind == .String else d
+    fn int_or(self, d: i64) -> i64 => self.n as i64 if self.kind == .Number else d
+
+    ## Claves de un objeto.
+    fn keys_list(self) -> [str]
+        var out: [str] = []
+        for k in self.keys => out.push(k)
+        return out
+
+    # ---------------------------------------------------------- modificar
+    ## Asigna una clave en un objeto (reemplaza si existe).
+    fn set(self, key: str, v: Value)
+        if self.kind != .Object
+            self.kind = .Object
+        for i, k in self.keys
+            if k == key
+                self.items[i] = v
+                return
+        self.keys.push(key)
+        self.items.push(v)
+
+    ## Añade al final de un array.
+    fn push(self, v: Value)
+        if self.kind != .Array => self.kind = .Array
+        self.items.push(v)
+
+    # ---------------------------------------------------------- texto
+    ## Convierte a texto JSON compacto.
+    fn stringify(self) -> str
+        var out: [str] = []
+        _write(&out, *self, -1, 0)
+        let r = out.join("")
+        out.free()
+        return r
+
+    ## Convierte a texto JSON con sangría de `spaces` espacios.
+    fn pretty(self, spaces: i64 = 2) -> str
+        var out: [str] = []
+        _write(&out, *self, spaces, 0)
+        let r = out.join("")
+        out.free()
+        return r
+
+    fn to_str(self) -> str => self.stringify()
+
+    ## Libera toda la memoria del valor (y de sus hijos).
+    fn free(self)
+        for i in 0..self.items.len
+            var child = self.items[i]
+            child.free()
+        self.items.free()
+        self.keys.free()
+
+# ------------------------------------------------------------ constructores
+fn null() -> Value => Value()
+fn bool(b: bool) -> Value => Value(kind: Kind.Bool, b: b)
+fn num(n: f64) -> Value => Value(kind: Kind.Number, n: n)
+fn int(n: i64) -> Value => Value(kind: Kind.Number, n: n as f64)
+fn str(s: str) -> Value => Value(kind: Kind.String, s: s)
+fn object() -> Value => Value(kind: Kind.Object)
+fn array() -> Value => Value(kind: Kind.Array)
+fn array_of(xs: [Value]) -> Value => Value(kind: Kind.Array, items: xs)
+fn str_array(xs: [str]) -> Value
+    var a = array()
+    for x in xs => a.push(str(x))
+    return a
+
+# ------------------------------------------------------------ escritura
+fn escape(s: str) -> str
+    var needs = false
+    for c in s
+        if c == '"' or c == '\\' or c < 32
+            needs = true
+            break
+    if not needs => return "\"" + s + "\""
+    var out = "\""
+    for c in s
+        if c == '"'
+            out += "\\\""
+        elif c == '\\'
+            out += "\\\\"
+        elif c == '\n'
+            out += "\\n"
+        elif c == '\r'
+            out += "\\r"
+        elif c == '\t'
+            out += "\\t"
+        elif c < 32
+            out += "\\u00{c:02x}"
+        else
+            out += _byte(c)
+    return out + "\""
+
+extern fn lich_str_from_byte(c: u8) -> str
+fn _byte(c: u8) -> str => lich_str_from_byte(c)
+
+fn _num_text(n: f64) -> str
+    if n == (n as i64) as f64 and n < 1e15 and n > -1e15 => return (n as i64).to_str()
+    return n.to_str()
+
+fn _write(out: *[str], v: Value, indent: i64, depth: i64)
+    match v.kind
+        .Null => out.push("null")
+        .Bool => out.push("true" if v.b else "false")
+        .Number => out.push(_num_text(v.n))
+        .String => out.push(escape(v.s))
+        .Array =>
+            if v.items.len == 0
+                out.push("[]")
+                return
+            out.push("[")
+            for i, it in v.items
+                if i > 0 => out.push(",")
+                _nl(out, indent, depth + 1)
+                _write(out, it, indent, depth + 1)
+            _nl(out, indent, depth)
+            out.push("]")
+        .Object =>
+            if v.items.len == 0
+                out.push("{{}}")
+                return
+            out.push("{{")
+            for i, k in v.keys
+                if i > 0 => out.push(",")
+                _nl(out, indent, depth + 1)
+                out.push(escape(k))
+                out.push(": " if indent >= 0 else ":")
+                _write(out, v.items[i], indent, depth + 1)
+            _nl(out, indent, depth)
+            out.push("}")
+
+fn _nl(out: *[str], indent: i64, depth: i64)
+    if indent < 0 => return
+    out.push("\n" + " ".repeat(indent * depth))
+
+# ------------------------------------------------------------ lectura
+struct Parser
+    src: str
+    pos: i64
+    error: str
+
+    fn peek(self) -> u8 => self.src[self.pos] if self.pos < self.src.len else 0
+    fn skip_ws(self)
+        while self.pos < self.src.len
+            let c = self.src[self.pos]
+            if c == ' ' or c == '\n' or c == '\r' or c == '\t'
+                self.pos += 1
+            else
+                return
+    fn fail(self, msg: str) -> Value
+        if self.error.is_empty() => self.error = "{msg} (posición {self.pos})"
+        self.pos = self.src.len
+        return Value()
+
+    fn value(self) -> Value
+        self.skip_ws()
+        let c = self.peek()
+        if c == '{' => return self.object()
+        if c == '[' => return self.array()
+        if c == '"' => return str(self.string())
+        if c == 't' => return self.word("true", bool(true))
+        if c == 'f' => return self.word("false", bool(false))
+        if c == 'n' => return self.word("null", Value())
+        if c == '-' or (c >= '0' and c <= '9') => return self.number()
+        if c == 0 => return self.fail("fin inesperado del texto")
+        return self.fail("carácter inesperado '{chr(c as i64)}'")
+
+    fn word(self, w: str, v: Value) -> Value
+        if self.src[self.pos..].starts_with(w)
+            self.pos += w.len
+            return v
+        return self.fail("se esperaba '{w}'")
+
+    fn number(self) -> Value
+        let start = self.pos
+        while self.pos < self.src.len
+            let c = self.src[self.pos]
+            if (c >= '0' and c <= '9') or c == '-' or c == '+' or c == '.' or c == 'e' or c == 'E'
+                self.pos += 1
+            else
+                break
+        return num(self.src[start..self.pos].to_float())
+
+    fn hex4(self) -> i64
+        var v = 0
+        for k in 0..4
+            let c = self.peek()
+            self.pos += 1
+            v = v * 16
+            if c >= '0' and c <= '9'
+                v += (c - '0') as i64
+            elif c >= 'a' and c <= 'f'
+                v += (c - 'a' + 10) as i64
+            elif c >= 'A' and c <= 'F'
+                v += (c - 'A' + 10) as i64
+        return v
+
+    fn string(self) -> str
+        self.pos += 1
+        let start = self.pos
+        # camino rápido: sin escapes
+        while self.pos < self.src.len and self.src[self.pos] != '"' and self.src[self.pos] != '\\'
+            self.pos += 1
+        if self.pos < self.src.len and self.src[self.pos] == '"'
+            self.pos += 1
+            return self.src[start..self.pos - 1]
+        var out = self.src[start..self.pos]
+        while self.pos < self.src.len
+            let c = self.src[self.pos]
+            if c == '"'
+                self.pos += 1
+                return out
+            if c == '\\'
+                self.pos += 1
+                let e = self.peek()
+                self.pos += 1
+                match e
+                    'n' => out += "\n"
+                    't' => out += "\t"
+                    'r' => out += "\r"
+                    'b' => out += "\x08"
+                    'f' => out += "\x0c"
+                    'u' => out += chr(self.hex4())
+                    _ => out += _byte(e)
+            else
+                let st = self.pos
+                while self.pos < self.src.len and self.src[self.pos] != '"' and self.src[self.pos] != '\\'
+                    self.pos += 1
+                out += self.src[st..self.pos]
+        self.fail("texto sin cerrar")
+        return out
+
+    fn array(self) -> Value
+        self.pos += 1
+        var a = array()
+        self.skip_ws()
+        if self.peek() == ']'
+            self.pos += 1
+            return a
+        loop
+            a.push(self.value())
+            self.skip_ws()
+            let c = self.peek()
+            self.pos += 1
+            if c == ']' => return a
+            if c != ',' => return self.fail("se esperaba ',' o ']'")
+
+    fn object(self) -> Value
+        self.pos += 1
+        var o = object()
+        self.skip_ws()
+        if self.peek() == '}'
+            self.pos += 1
+            return o
+        loop
+            self.skip_ws()
+            if self.peek() != '"' => return self.fail("se esperaba una clave entre comillas")
+            let k = self.string()
+            self.skip_ws()
+            if self.peek() != ':' => return self.fail("se esperaba ':'")
+            self.pos += 1
+            o.keys.push(k)
+            o.items.push(self.value())
+            self.skip_ws()
+            let c = self.peek()
+            self.pos += 1
+            if c == '}' => return o
+            if c != ',' => return self.fail("se esperaba ',' o '}'")
+
+## Convierte texto JSON en un Value (Null si el texto no es válido).
+fn parse(text: str) -> Value
+    var p = Parser(text, 0, "")
+    let v = p.value()
+    return v
+
+## Como parse, pero devuelve el mensaje de error ("" si todo fue bien).
+fn parse_error(text: str) -> str
+    var p = Parser(text, 0, "")
+    var v = p.value()
+    p.skip_ws()
+    if p.error.is_empty() and p.pos < text.len => return "sobra texto en la posición {p.pos}"
+    v.free()
+    return p.error
+
+test "json ida y vuelta"
+    let v = parse("{\"a\": [1, 2.5, \"x\\n\"], \"b\": {\"c\": true, \"d\": null}}")
+    assert_eq(v.get("a").at(1).as_float(), 2.5)
+    assert_eq(v.path("b.c").as_bool(), true)
+    assert_eq(v.stringify(), "{\"a\":[1,2.5,\"x\\n\"],\"b\":{\"c\":true,\"d\":null}}")
+    assert_eq(parse_error("[1, 2"), "se esperaba ',' o ']' (posición 6)")

@@ -1,0 +1,27 @@
+name: 💡 Idea o mejora
+description: Una función nueva para el lenguaje, la librería o las herramientas.
+labels: ["idea"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: ¿Qué problema resolvería?
+      description: Cuéntanos qué quieres hacer y por qué hoy es difícil.
+    validations:
+      required: true
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: ¿Cómo te lo imaginas?
+      description: Si es sintaxis nueva, escribe un ejemplo de cómo se usaría.
+      render: lich
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas que has considerado
+  - type: checkboxes
+    id: lep
+    attributes:
+      label: Para cambios grandes
+      options:
+        - label: Estoy dispuesto/a a escribir una propuesta LEP (docs/evolucion) si hace falta

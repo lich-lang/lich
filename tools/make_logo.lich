@@ -1,0 +1,156 @@
+// Genera toda la identidad visual de Lich a partir de las dos imágenes originales,
+// escrito en Lich (usa el módulo `image` de la librería estándar).
+//
+//   lich run tools/make_logo.lich
+//
+// Originales (arte final, no se modifican):
+//   assets/brand/original/lich-logo.png     emblema sobre fondo oscuro (cuadrado)
+//   assets/brand/original/lich-banner.png   banner 16:9 con el nombre y el lema
+//
+// Genera: iconos de aplicación (.png y .ico), el símbolo con fondo transparente
+// (16–1024 px), versión para fondos claros, logotipo, banner del README, vista
+// previa para redes e iconos de la extensión de VS Code.
+use image
+use fs
+use path
+
+const FONDO_R = 12
+const FONDO_G = 9
+const FONDO_B = 18
+
+fn clamp01(x: f64) -> f64 => 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+
+## Vuelve transparente el fondo oscuro: la opacidad crece con el brillo del píxel y
+## el color se "des-mezcla" del fondo, así el halo violeta queda como un brillo suave.
+fn quitar_fondo(c: i64) -> i64
+    let r = image.red(c)
+    let g = image.green(c)
+    let b = image.blue(c)
+    let v = max(r, max(g, b)) as f64
+    let a = clamp01((v - 34.0) / 70.0)
+    if a <= 0.0 => return 0
+    let nr = clamp01(((r - FONDO_R) as f64 / 255.0) / a) * 255.0
+    let ng = clamp01(((g - FONDO_G) as f64 / 255.0) / a) * 255.0
+    let nb = clamp01(((b - FONDO_B) as f64 / 255.0) / a) * 255.0
+    return image.rgba(nr as i64, ng as i64, nb as i64, (a * 255.0) as i64)
+
+## Para fondos claros: lo plateado (poco color, mucha luz) pasa a grafito.
+fn a_grafito(c: i64) -> i64
+    let a = image.alpha(c)
+    if a == 0 => return 0
+    let r = image.red(c)
+    let g = image.green(c)
+    let b = image.blue(c)
+    let hi = max(r, max(g, b))
+    let lo = min(r, min(g, b))
+    if hi > 150 and hi - lo < 60
+        return image.rgba(38, 36, 48, a)
+    if hi < 90 and hi - lo < 50
+        return image.with_alpha(c, a / 3)       // halo oscuro: casi invisible sobre claro
+    return c
+
+fn tinta_oscura(c: i64) -> i64 => 0 if image.alpha(c) < 200 else image.rgba(18, 18, 22)
+fn tinta_clara(c: i64) -> i64 => 0 if image.alpha(c) < 200 else image.rgba(255, 255, 255)
+
+## Recuadro de los píxeles con opacidad > umbral: [x, y, ancho, alto].
+fn recuadro(img: image.Image, umbral: i64) -> [i64]
+    var x0 = img.width
+    var y0 = img.height
+    var x1 = 0
+    var y1 = 0
+    for y in 0..img.height
+        for x in 0..img.width
+            if image.alpha(img.get(x, y)) > umbral
+                if x < x0 => x0 = x
+                if y < y0 => y0 = y
+                if x > x1 => x1 = x
+                if y > y1 => y1 = y
+    return [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
+
+## Recorte cuadrado centrado en el recuadro, con margen (fracción del lado).
+fn cuadrado(img: image.Image, caja: [i64], margen: f64) -> image.Image
+    let lado = (max(caja[2], caja[3]) as f64 * (1.0 + 2.0 * margen)) as i64
+    let cx = caja[0] + caja[2] / 2
+    let cy = caja[1] + caja[3] / 2
+    return img.crop(cx - lado / 2, cy - lado / 2, lado, lado)
+
+fn guardar(img: image.Image, ruta: str)
+    if not img.save(ruta)
+        eprint("error: no se pudo escribir $ruta")
+    else
+        print("  ✓ $ruta")
+
+fn main()
+    let raiz = path.cwd()
+    let marca = path.join(raiz, "assets/brand")
+    let logo = image.load(path.join(marca, "original/lich-logo.png"))
+    let banner = image.load(path.join(marca, "original/lich-banner.png"))
+    if logo == nil or banner == nil
+        eprint("error: faltan los originales en assets/brand/original/ (lich-logo.png y lich-banner.png)")
+        return
+    print("Identidad de Lich (original $(logo.width)×$(logo.height))\n")
+
+    // 1. símbolo con fondo transparente
+    let simbolo_todo = logo.crop(0, 0, logo.width, logo.height)
+    simbolo_todo.map_pixels(quitar_fondo)
+    let caja = recuadro(simbolo_todo, 200)              // sólo lo sólido: el arco y la L
+    let simbolo = cuadrado(simbolo_todo, caja, 0.06)
+    for s in [16, 24, 32, 48, 64, 128, 256, 512, 1024]
+        guardar(simbolo.resize(s, s), path.join(marca, "lich-mark-$s.png"))
+    guardar(simbolo.resize(256, 256), path.join(marca, "lich-mono-256.png"))   // el que usa el instalador
+
+    let claro = simbolo.resize(512, 512)
+    claro.map_pixels(a_grafito)
+    guardar(claro, path.join(marca, "lich-mark-light-bg-512.png"))
+
+    // una sola tinta (sellos, grabados, impresión): sólo la forma, sin brillo
+    let mono_osc = simbolo.resize(512, 512)
+    mono_osc.map_pixels(tinta_oscura)
+    guardar(mono_osc, path.join(marca, "lich-mark-mono-dark-512.png"))
+    let mono_cla = simbolo.resize(512, 512)
+    mono_cla.map_pixels(tinta_clara)
+    guardar(mono_cla, path.join(marca, "lich-mark-mono-light-512.png"))
+    // 2. icono de aplicación: el arte original (con su fondo y su brillo) en placa redondeada
+    let caja_fondo = [caja[0], caja[1], caja[2], caja[3]]
+    let placa = cuadrado(logo, caja_fondo, 0.16)
+    for s in [64, 128, 256, 512, 1024]
+        let icono = placa.resize(s, s)
+        icono.round_corners(s as f64 * 0.22)
+        guardar(icono, path.join(marca, "lich-icon-$s.png"))
+    let ico = placa.resize(256, 256)
+    ico.round_corners(56.0)
+    ico.save_ico(path.join(marca, "lich.ico"))
+    ico.save_ico(path.join(raiz, "assets/lich.ico"))
+    print("  ✓ lich.ico (16–256 px)")
+    guardar(ico, path.join(raiz, "assets/logo.png"))
+
+    // 3. logotipo (símbolo + nombre + lema) recortado del banner, y banners
+    let w = banner.width
+    let h = banner.height
+    let logotipo = banner.crop(w * 13 / 100, h * 30 / 100, w * 74 / 100, h * 40 / 100)
+    // el banner tiene código de fondo arriba a la derecha: esa zona se rellena con el
+    // fondo de su misma fila (conserva el degradado) y se borran los números de línea junto a la «h»
+    let lw = logotipo.width
+    let lh = logotipo.height
+    var fondo = logotipo.get(lw * 64 / 100, 0)
+    for y in 0..lh * 44 / 100
+        let muestra = logotipo.get(lw * 64 / 100, y)
+        if max(image.red(muestra), max(image.green(muestra), image.blue(muestra))) < 26 => fondo = muestra
+        for x in lw * 64 / 100..lw
+            logotipo.set(x, y, fondo)
+        if y < lh * 41 / 100                      // números de línea del editor del banner
+            for x in lw * 55 / 100..lw * 64 / 100
+                let c = logotipo.get(x, y)
+                let brillo = max(image.red(c), max(image.green(c), image.blue(c)))
+                if brillo > 20 and brillo < 150 => logotipo.set(x, y, fondo)
+    guardar(logotipo.resize_width(1200), path.join(marca, "lich-logo-dark-bg.png"))
+    guardar(banner.resize_width(1600), path.join(marca, "lich-banner.png"))
+    let social = banner.crop(0, (h - w / 2) / 2, w, w / 2)        // 2:1, sin perder el centro
+    guardar(social.resize(1280, 640), path.join(marca, "lich-social-preview.png"))
+
+    // 4. extensión de VS Code
+    let vs = path.join(raiz, "editors/vscode")
+    guardar(placa.resize(256, 256), path.join(vs, "icon.png"))
+    guardar(simbolo.resize(64, 64), path.join(vs, "images/file-dark.png"))
+    guardar(claro.resize(64, 64), path.join(vs, "images/file-light.png"))
+    print("\nlisto: assets/brand")

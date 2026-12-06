@@ -1,0 +1,37 @@
+use thread
+use net
+use process
+use term
+use log
+use fs
+use text
+
+var total: i64 = 0
+var m = thread.mutex()
+var nombres: [str] = []
+
+fn trabajar(id: i64)
+    for k in 0..1000
+        thread.atomic_add(&total, 1)
+    let s = "hilo {id} listo"
+    m.lock()
+    nombres.push(s)
+    m.unlock()
+
+fn main()
+    var hs: [thread.Thread] = []
+    for i in 0..4 => hs.push(thread.spawn(trabajar, i))
+    for h in hs => h.join()
+    nombres.sort()
+    print(total, nombres)
+    let u1 = net.udp(9301)
+    let u2 = net.udp(9302)
+    u1.send_to("127.0.0.1", 9302, "hola udp")
+    let pk = u2.recv()
+    print(pk.data, pk.host, pk.port)
+    let r = process.run("echo desde-proceso")
+    print(r.ok(), r.output.trim())
+    print(term.green("verde"), term.strip(term.bold("negrita")), term.box("hola\nmundo", " t "))
+    let archivos = fs.walk("std", "*.lich")
+    print(archivos.len > 10, "matches:", "foto.png".matches("*.png"), "a.txt".matches("*.png"))
+    print(text.table([["Nombre", "Edad"], ["Ana", "31"], ["Luis", "25"]]))

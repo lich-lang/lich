@@ -1,0 +1,72 @@
+// Banco de pruebas de rendimiento (mismo algoritmo en bench.c, .py, .js y .cs).
+// Cada prueba imprime:  nombre=milisegundos;resultado
+//   lich run --release examples/benchmark/bench.lich
+use time
+
+fn fib(n: i64) -> i64
+    if n < 2 => return n
+    return fib(n - 1) + fib(n - 2)
+
+fn criba(n: i64) -> i64
+    var es: [bool] = []
+    es.reserve(n + 1)
+    for i in 0..=n => es.push(true)
+    var cuenta = 0
+    for i in 2..=n
+        if es[i]
+            cuenta += 1
+            var j = i * i
+            while j <= n
+                es[j] = false
+                j += i
+    return cuenta
+
+fn floats(n: i64) -> f64
+    var s = 0.0
+    for i in 0..n => s += i as f64 * 0.5
+    return s
+
+fn textos(n: i64) -> i64
+    var partes: [str] = []
+    for i in 0..n => partes.push(i.to_str())
+    return partes.join(",").len
+
+fn mapa(n: i64) -> i64
+    var m: {i64: i64} = {}
+    for i in 0..n => m[(i * 7) % 1000003] = i
+    var s = 0
+    for i in 0..n => s += m.get((i * 7) % 1000003, 0)
+    return s
+
+fn ordenar(n: i64) -> i64
+    var xs: [i64] = []
+    xs.reserve(n)
+    var x = 42
+    for i in 0..n
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        xs.push(x)
+    xs.sort()
+    return xs[n / 2]
+
+fn medir(nombre: str, t0: f64, resultado: str)
+    print("$nombre=$((time.now() - t0) * 1000.0);$resultado")
+
+fn main()
+    var t = time.now()
+    let a = fib(32)
+    medir("fib", t, a.to_str())
+    t = time.now()
+    let b = criba(5_000_000)
+    medir("criba", t, b.to_str())
+    t = time.now()
+    let c = floats(20_000_000)
+    medir("floats", t, "{c:.0}")
+    t = time.now()
+    let d = textos(300_000)
+    medir("textos", t, d.to_str())
+    t = time.now()
+    let e = mapa(500_000)
+    medir("mapa", t, e.to_str())
+    t = time.now()
+    let f = ordenar(1_000_000)
+    medir("ordenar", t, f.to_str())

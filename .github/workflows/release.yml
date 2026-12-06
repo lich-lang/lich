@@ -1,0 +1,45 @@
+# Al subir una etiqueta v* (p. ej. v0.2.0-alpha.0) construye los instaladores, la
+# versión portátil y la extensión de VS Code, y los publica en GitHub Releases.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pruebas
+        run: python compiler/lich.py run tools/run_tests.lich
+      - name: Instaladores, portátil y extensión
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File installer\build.ps1
+      - name: Notas de la versión
+        shell: python
+        run: |
+          import os, re
+          if os.path.exists("CHANGELOG.md"):
+              text = open("CHANGELOG.md", encoding="utf-8").read()
+              parts = re.split(r"\n## \[", text)
+              notes = ("## [" + parts[2]).split("\n## [")[0] if len(parts) > 2 else text[:4000]
+          else:
+              version = open("VERSION", encoding="utf-8").read().strip()
+              notes = f"Lich {version}\n\nInstaladores para Windows x64 y ARM64, versión portátil y extensión de VS Code.\nDocumentación: https://lich-lang.github.io/lich"
+          open("NOTAS.md", "w", encoding="utf-8").write(notes)
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: NOTAS.md
+          prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') || contains(github.ref_name, 'canary') }}
+          files: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.vsix

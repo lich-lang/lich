@@ -1,0 +1,415 @@
+# ui — interfaz gráfica inmediata para aplicaciones de escritorio.
+#
+# Escrita 100% en Lich sobre el módulo `game`. Cada fotograma describes la
+# interfaz y los controles devuelven su nuevo valor:
+#
+#   ui.begin(true)                      # true = tema oscuro
+#   if ui.button("Guardar") => guardar()
+#   volumen = ui.slider("Volumen", volumen, 0, 1)
+#   nombre = ui.textbox("Nombre", nombre)
+#   ui.end()
+use game
+
+struct Theme
+    bg: u32
+    panel: u32
+    text: u32
+    muted: u32
+    accent: u32
+    accent_hi: u32
+    field: u32
+    border: u32
+
+var _dark = true
+var _x: f32 = 0
+var _y: f32 = 0
+var _w: f32 = 0
+var _id = 0
+var _active = -1
+var _focus = -1
+var _row = false
+var _row_x: f32 = 0
+var _row_h: f32 = 0
+
+const PAD: f32 = 22
+const GAP: f32 = 12
+const SIZE: f32 = 18
+
+## Colores del tema actual.
+fn theme() -> Theme
+    if _dark
+        return Theme(game.rgb(17, 19, 28), game.rgb(28, 31, 44), game.rgb(236, 238, 245), game.rgb(140, 146, 168),
+                     game.rgb(124, 92, 255), game.rgb(150, 124, 255), game.rgb(36, 40, 56), game.rgb(54, 59, 80))
+    return Theme(game.rgb(246, 247, 251), game.WHITE, game.rgb(28, 30, 40), game.rgb(110, 116, 135),
+                 game.rgb(108, 76, 245), game.rgb(130, 104, 255), game.rgb(238, 240, 246), game.rgb(214, 218, 230))
+
+# desplazamiento vertical (rueda del ratón) y área de trabajo
+var _scroll: f32 = 0
+var _content_h: f32 = 0
+var _left: f32 = 0
+var _top: f32 = 0
+var _blocked = false
+
+## Empieza la interfaz de este fotograma (limpia la pantalla).
+## left/top reservan espacio (barra lateral, cabecera): los controles empiezan después.
+fn begin(dark: bool, left: f32 = 0, top: f32 = 0)
+    _dark = dark
+    game.clear(theme().bg)
+    _left = left
+    _top = top
+    _x = left + PAD
+    _y = top + PAD - _scroll
+    _w = game.width() as f32 - left - PAD * 2
+    _id = 0
+    _row = false
+    _hovering_focus = false
+
+## Termina la interfaz de este fotograma.
+fn end()
+    if _ov_open => _draw_overlay()
+    // desplazamiento: si el contenido no cabe, la rueda lo mueve y aparece una barra fina
+    _content_h = _y + _scroll - _top
+    let alto = game.height() as f32 - _top
+    let maximo = max(0.0, _content_h - alto + PAD)
+    if not _blocked and game.mouse_x() >= _left and game.mouse_y() >= _top
+        _scroll -= game.wheel() * 48
+    _scroll = clamp(_scroll, 0.0, maximo)
+    if maximo > 0
+        let t = theme()
+        let barra = max(28.0, alto * alto / (_content_h + PAD))
+        let y = _top + (alto - barra) * (_scroll / maximo)
+        game.round_rect(game.width() - 7.0, y + 2, 4, barra - 4, 2, t.border)
+    if game.mouse_released(game.MOUSE_LEFT) => _active = -1
+    if game.mouse_pressed(game.MOUSE_LEFT) and _focus >= 0 and not _hovering_focus
+        _focus = -1
+
+var _hovering_focus = false
+
+fn _next_id() -> i64
+    _id += 1
+    return _id
+
+fn _over(x: f32, y: f32, w: f32, h: f32) -> bool
+    if _blocked => return false
+    let mx = game.mouse_x()
+    let my = game.mouse_y()
+    if _ov_open and _ov_id != _id and mx >= _ov_x and mx < _ov_x + _ov_w and my >= _ov_y and my < _ov_y + _ov_h
+        return false
+    return mx >= x and mx < x + w and my >= y and my < y + h
+
+# capa superpuesta (menú desplegable abierto)
+var _ov_open = false
+var _ov_id = -1
+var _ov_x: f32 = 0
+var _ov_y: f32 = 0
+var _ov_w: f32 = 0
+var _ov_h: f32 = 0
+var _ov_items: [str] = []
+var _ov_sel = -1
+var _ov_result = -1
+var _ov_result_id = -1
+
+# reserva un hueco de w x h en el diseño y devuelve su posición
+fn _place(w: f32, h: f32) -> f32
+    if _row
+        let x = _row_x
+        _row_x += w + GAP
+        if h > _row_h => _row_h = h
+        return x
+    return _x
+
+fn _advance(h: f32)
+    if not _row => _y += h + GAP
+
+## Bloquea la interacción con los controles (p. ej. mientras hay un diálogo encima).
+fn block(on: bool)
+    _blocked = on
+    if on => _focus = -1
+
+## ¿Está bloqueada la interacción?
+fn blocked() -> bool => _blocked
+
+## Vuelve arriba del todo (al cambiar de pantalla).
+fn scroll_to_top() => _scroll = 0
+
+## Desplazamiento actual en píxeles.
+fn scroll() -> f32 => _scroll
+
+## Coloca los siguientes controles en la misma fila hasta ui.end_row().
+fn row()
+    _row = true
+    _row_x = _x
+    _row_h = 0
+
+fn end_row()
+    _row = false
+    _y += _row_h + GAP
+
+## Título grande.
+fn title(s: str)
+    let t = theme()
+    let x = _place(game.text_width(s, 30) as f32, 40)
+    game.text(s, x, _y, 30, t.text)
+    _advance(40)
+
+## Texto normal.
+fn label(s: str)
+    let x = _place(game.text_width(s, SIZE) as f32, SIZE * 1.4)
+    game.text(s, x, _y, SIZE, theme().text)
+    _advance(SIZE * 1.4)
+
+## Texto secundario (gris).
+fn note(s: str)
+    let x = _place(game.text_width(s, 15) as f32, 20)
+    game.text(s, x, _y, 15, theme().muted)
+    _advance(20)
+
+## Línea separadora.
+fn separator()
+    game.rect(_x, _y + 4, _w, 1, theme().border)
+    _advance(9)
+
+## Espacio vertical.
+fn space(px: f32)
+    _y += px
+
+## Botón: devuelve true el fotograma en que se pulsa.
+fn button(s: str) -> bool
+    let t = theme()
+    let id = _next_id()
+    let w = game.text_width(s, SIZE) as f32 + 40
+    let h: f32 = 42
+    let x = _place(w, h)
+    let y = _y
+    let hot = _over(x, y, w, h)
+    if hot and game.mouse_pressed(game.MOUSE_LEFT) => _active = id
+    let pressed = _active == id and hot
+    let clicked = hot and game.mouse_released(game.MOUSE_LEFT) and _active == id
+    var c = t.accent
+    if hot => c = t.accent_hi
+    if pressed => c = game.mix(t.accent, game.BLACK, 0.2)
+    game.round_rect(x, y + 2, w, h, 10, game.rgba(0, 0, 0, 40))
+    game.round_rect(x, y, w, h, 10, c)
+    game.text_center(s, x + w / 2, y + 10, SIZE, game.WHITE)
+    _advance(h)
+    return clicked
+
+## Casilla de verificación.
+fn checkbox(s: str, value: bool) -> bool
+    let t = theme()
+    let id = _next_id()
+    let box: f32 = 24
+    let w = box + 10 + game.text_width(s, SIZE) as f32
+    let x = _place(w, box)
+    let y = _y
+    let hot = _over(x, y, w, box)
+    var v = value
+    if hot and game.mouse_pressed(game.MOUSE_LEFT) => _active = id
+    if hot and game.mouse_released(game.MOUSE_LEFT) and _active == id => v = not v
+    game.round_rect(x, y, box, box, 6, t.accent if v else (t.border if hot else t.field))
+    if v
+        game.line(x + 6, y + 12, x + 10, y + 17, 3, game.WHITE)
+        game.line(x + 10, y + 17, x + 18, y + 7, 3, game.WHITE)
+    game.text(s, x + box + 10, y + 1, SIZE, t.text)
+    _advance(box)
+    return v
+
+## Deslizador numérico entre lo y hi.
+fn slider(s: str, value: f32, lo: f32, hi: f32) -> f32
+    let t = theme()
+    let id = _next_id()
+    let w: f32 = clamp(_w, 120, 420)
+    let x = _place(w, 48)
+    let y = _y
+    game.text(s, x, y, 15, t.muted)
+    game.text("{value:.2}", x + w - 46, y, 15, t.text)
+    let ty = y + 30
+    let hot = _over(x, ty - 10, w, 22)
+    if hot and game.mouse_pressed(game.MOUSE_LEFT) => _active = id
+    var v = value
+    if _active == id
+        let k = clamp((game.mouse_x() - x) / w, 0, 1)
+        v = lo + (hi - lo) * k
+    let frac = (v - lo) / (hi - lo)
+    game.round_rect(x, ty - 3, w, 6, 3, t.field)
+    game.round_rect(x, ty - 3, w * frac, 6, 3, t.accent)
+    game.circle(x + w * frac, ty, 10 if hot or _active == id else 9, game.WHITE)
+    _advance(48)
+    return v
+
+## Barra de progreso (0..1).
+fn progress(value: f32)
+    let t = theme()
+    let w: f32 = clamp(_w, 120, 420)
+    let x = _place(w, 12)
+    game.round_rect(x, _y, w, 10, 5, t.field)
+    game.round_rect(x, _y, w * clamp(value, 0, 1), 10, 5, t.accent)
+    _advance(12)
+
+fn _pop_char(s: str) -> str
+    if s.len == 0 => return s
+    var i = s.len - 1
+    while i > 0 and (s[i] & 0xC0) == 0x80
+        i -= 1
+    return s[0..i]
+
+## Caja de texto editable: devuelve el texto actualizado.
+fn textbox(s: str, value: str) -> str
+    let t = theme()
+    let id = _next_id()
+    // en una fila deja sitio para lo que venga detrás (p. ej. un botón «Añadir»)
+    let libre = _x + _w - _row_x - 150 if _row else _w
+    let w: f32 = clamp(libre, 160, 420)
+    let x = _place(w, 62)
+    let y = _y
+    game.text(s, x, y, 15, t.muted)
+    let fy = y + 22
+    let hot = _over(x, fy, w, 38)
+    if hot and game.mouse_pressed(game.MOUSE_LEFT)
+        _focus = id
+    if hot => _hovering_focus = true
+    let focused = _focus == id
+    var v = value
+    if focused
+        v = v + game.typed()
+        if game.key_pressed(game.KEY_BACKSPACE) => v = _pop_char(v)
+        if game.key_pressed(game.KEY_ENTER) => _focus = -1
+    game.round_rect(x, fy, w, 38, 8, t.accent if focused else t.border)
+    game.round_rect(x + 1.5, fy + 1.5, w - 3, 35, 7, t.field)
+    game.text(v, x + 12, fy + 8, SIZE, t.text)
+    if focused and (game.time() * 2) as i64 % 2 == 0
+        let cx = x + 13 + game.text_width(v, SIZE) as f32
+        game.rect(cx, fy + 9, 2, 21, t.accent)
+    _advance(62)
+    return v
+
+## Panel con fondo para agrupar controles (dibújalo antes que su contenido).
+fn panel(h: f32)
+    game.round_rect(_x - 10, _y - 8, _w + 20, h, 14, theme().panel)
+
+# ------------------------------------------------------------ controles avanzados
+fn _draw_overlay()
+    let t = theme()
+    game.round_rect(_ov_x, _ov_y + 3, _ov_w, _ov_h, 8, game.rgba(0, 0, 0, 60))
+    game.round_rect(_ov_x, _ov_y, _ov_w, _ov_h, 8, t.panel)
+    game.rect_lines(_ov_x, _ov_y, _ov_w, _ov_h, 1, t.border)
+    let mx = game.mouse_x()
+    let my = game.mouse_y()
+    for i, it in _ov_items
+        let iy = _ov_y + 4 + i as f32 * 32
+        let hot = mx >= _ov_x and mx < _ov_x + _ov_w and my >= iy and my < iy + 32
+        if hot => game.round_rect(_ov_x + 4, iy, _ov_w - 8, 30, 6, t.accent)
+        game.text(it, _ov_x + 14, iy + 5, 16, game.WHITE if hot else t.text)
+        if hot and game.mouse_released(game.MOUSE_LEFT)
+            _ov_result = i
+            _ov_result_id = _ov_id
+            _ov_open = false
+    if game.mouse_pressed(game.MOUSE_LEFT) and not (mx >= _ov_x and mx < _ov_x + _ov_w and my >= _ov_y and my < _ov_y + _ov_h)
+        _ov_open = false
+
+## Menú desplegable: devuelve el índice seleccionado.
+fn dropdown(s: str, options: [str], selected: i64) -> i64
+    let t = theme()
+    let id = _next_id()
+    let w: f32 = clamp(_w, 160, 320)
+    let x = _place(w, 62)
+    let y = _y
+    game.text(s, x, y, 15, t.muted)
+    let fy = y + 22
+    var sel = selected
+    if _ov_result_id == id and _ov_result >= 0
+        sel = _ov_result
+        _ov_result = -1
+        _ov_result_id = -1
+    let hot = _over(x, fy, w, 38)
+    if hot and game.mouse_released(game.MOUSE_LEFT) and not _ov_open
+        _ov_open = true
+        _ov_id = id
+        _ov_x = x
+        _ov_y = fy + 42
+        _ov_w = w
+        _ov_h = options.len as f32 * 32 + 8
+        _ov_items.clear()
+        for o in options => _ov_items.push(o)
+    game.round_rect(x, fy, w, 38, 8, t.accent if (_ov_open and _ov_id == id) else (t.accent_hi if hot else t.border))
+    game.round_rect(x + 1.5, fy + 1.5, w - 3, 35, 7, t.field)
+    let label = options[sel] if sel >= 0 and sel < options.len else ""
+    game.text(label, x + 12, fy + 8, SIZE, t.text)
+    game.triangle(x + w - 24, fy + 16, x + w - 12, fy + 16, x + w - 18, fy + 23, t.muted)
+    _advance(62)
+    return sel
+
+## Lista de opciones visibles: devuelve el índice seleccionado.
+fn list(options: [str], selected: i64, h: f32 = 0) -> i64
+    let t = theme()
+    let id = _next_id()
+    let w: f32 = clamp(_w, 160, 420)
+    let rows = options.len as f32
+    let lh = h if h > 0 else rows * 32 + 8
+    let x = _place(w, lh)
+    let y = _y
+    game.round_rect(x, y, w, lh, 8, t.field)
+    var sel = selected
+    for i, o in options
+        let iy = y + 4 + i as f32 * 32
+        if iy + 30 > y + lh => break
+        let hot = _over(x + 4, iy, w - 8, 30)
+        if i == sel
+            game.round_rect(x + 4, iy, w - 8, 30, 6, t.accent)
+        elif hot
+            game.round_rect(x + 4, iy, w - 8, 30, 6, t.border)
+        game.text(o, x + 14, iy + 5, 16, game.WHITE if i == sel else t.text)
+        if hot and game.mouse_pressed(game.MOUSE_LEFT) => sel = i
+    _advance(lh)
+    return sel
+
+## Pestañas: devuelve la pestaña activa.
+fn tabs(names: [str], active: i64) -> i64
+    let t = theme()
+    var x = _x
+    let y = _y
+    var act = active
+    for i, n in names
+        let w = game.text_width(n, 17) as f32 + 30
+        let hot = _over(x, y, w, 36)
+        if hot and game.mouse_pressed(game.MOUSE_LEFT) => act = i
+        if i == act
+            game.round_rect(x, y, w, 36, 8, t.panel)
+            game.rect(x + 10, y + 33, w - 20, 3, t.accent)
+        game.text(n, x + 15, y + 7, 17, t.text if i == act or hot else t.muted)
+        x += w + 4
+    game.rect(_x, y + 36, _w, 1, t.border)
+    _advance(40)
+    return act
+
+## Muestra una imagen (escala para encajar en `max_w` de ancho si se indica).
+fn image(img: game.Image, max_w: f32 = 0)
+    var w = img.w as f32
+    var h = img.h as f32
+    if max_w > 0 and w > max_w
+        h = h * max_w / w
+        w = max_w
+    let x = _place(w, h)
+    img.draw_scaled(x, _y, w, h, game.WHITE)
+    _advance(h)
+
+## Campo numérico con botones - y +.
+fn number(s: str, value: i64, lo: i64 = -1000000, hi: i64 = 1000000) -> i64
+    let t = theme()
+    var v = value
+    let x = _place(220, 62)
+    let y = _y
+    game.text(s, x, y, 15, t.muted)
+    let fy = y + 22
+    game.round_rect(x, fy, 220, 38, 8, t.field)
+    game.text_center(v.to_str(), x + 110, fy + 8, SIZE, t.text)
+    for k in 0..2
+        let bx = x + 4 if k == 0 else x + 176
+        _id += 1
+        let hot = _over(bx, fy + 4, 40, 30)
+        game.round_rect(bx, fy + 4, 40, 30, 6, t.accent_hi if hot else t.border)
+        game.text_center("-" if k == 0 else "+", bx + 20, fy + 7, 20, game.WHITE)
+        if hot and game.mouse_pressed(game.MOUSE_LEFT)
+            v += -1 if k == 0 else 1
+    _advance(62)
+    return clamp(v, lo, hi)

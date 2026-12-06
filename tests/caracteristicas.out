@@ -1,0 +1,30 @@
+a=7 b=2.5 a*b=17.5 7/2=3 7%3=1 2**10=1024
+pi con 3 decimales: 3.142  hex ff  bin 101  pad [    42] [007] [ab   ]
+fib(25) = 75025
+[Lich Es Genial] LICH ES GENIAL lich es genial len=18
+["a", "b", "c"] 3 a | b | c
+contiene 'Es': true reemplazo: hola Lich
+slice: bcd  byte: 65  to_int: 43
+acum = 0;1;2;
+Hola, Ana
+Ana vida 70 vivo true items ["espada", "escudo"]
+v = Vec2(x: 7.0, y: 10.0)  len2 = 149.0  zero = Vec2(x: 0.0, y: 0.0)  igual = true
+Jugador(nombre: "Ana", vida: 70, pos: Vec2(x: 1.0, y: 2.0), estado: Quieto, items: ["espada", "escudo"])
+estado: Corriendo corriendo 10
+mediano
+nums [1, 3, 5, 7, 9] suma 6 contiene 9: true pop 9 -> [1, 3, 5, 7]
+ys = [0, 3, 6, 9, 10, 6, 2] primero 0 último 2
+  0: x
+  1: y
+ana tiene 31, hay 2 personas, tiene 'eva': false
+el -> 3  y -> 2  zz -> -1
+  1 => uno
+  2 => dos
+lista enlazada suma = 6
+aplicar doble: 42  lambda: 101
+mat = [1.0, 5.0, 0.0, 1.0] len 4
+k = 6 max(3,9) = 9 abs(-4.5) = 4.5 clamp = 10
+k es par
+global: 2
+fin del main
+¡defer al final!

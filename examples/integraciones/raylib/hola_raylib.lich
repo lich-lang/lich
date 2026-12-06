@@ -1,0 +1,13 @@
+use raylib as rl
+fn main()
+    rl.InitWindow(800, 450, "Hola raylib")
+    rl.SetTargetFPS(60)
+    var pos = rl.v2(400, 225)
+    while not rl.WindowShouldClose()
+        if rl.IsKeyDown(rl.KEY_RIGHT) => pos.x += 200 * rl.GetFrameTime()
+        rl.BeginDrawing()
+        rl.ClearBackground(rl.RAYWHITE)
+        rl.DrawCircleV(pos, 30, rl.RED)
+        rl.DrawText("¡Hola desde Lich!", 190, 200, 20, rl.DARKGRAY)
+        rl.EndDrawing()
+    rl.CloseWindow()

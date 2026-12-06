@@ -1,0 +1,4 @@
+# Tu primer programa en Lich
+fn main()
+    let nombre = "Mundo"
+    print("¡Hola, {nombre}! 🌟")

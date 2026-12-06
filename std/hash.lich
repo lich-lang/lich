@@ -1,0 +1,21 @@
+# hash — resúmenes de datos: SHA-256, CRC32, FNV-1a.
+#
+#   use hash
+#   print(hash.sha256("hola"))     # para contraseñas usa además una "sal"
+#   let id = hash.fnv("jugador-42")
+
+extern fn lich_hash_sha256(s: str) -> str
+extern fn lich_hash_crc32(s: str) -> u32
+extern fn lich_hash_fnv(s: str) -> u64
+
+## SHA-256 en hexadecimal (64 caracteres).
+fn sha256(s: str) -> str => lich_hash_sha256(s)
+## CRC32 (detección de errores, como en ZIP y PNG).
+fn crc32(s: str) -> u32 => lich_hash_crc32(s)
+## FNV-1a de 64 bits (muy rápido, para tablas hash e identificadores).
+fn fnv(s: str) -> u64 => lich_hash_fnv(s)
+
+test "hashes"
+    assert_eq(sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assert_eq(sha256(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assert_eq(crc32("123456789"), 0xCBF43926)

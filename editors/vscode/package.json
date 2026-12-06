@@ -1,0 +1,379 @@
+{
+  "name": "lich",
+  "displayName": "Lich",
+  "description": "Lenguaje Lich: errores en vivo con arreglos rápidos, autocompletado, depuración, explorador de pruebas, tareas, renombrar, referencias, versiones y entornos.",
+  "version": "0.1.0-alpha.0",
+  "publisher": "lich-lang",
+  "license": "MIT",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#121216",
+    "theme": "dark"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lich-lang/lich"
+  },
+  "homepage": "https://lich-lang.github.io/lich",
+  "bugs": {
+    "url": "https://github.com/lich-lang/lich/issues"
+  },
+  "keywords": [
+    "lich",
+    "lenguaje",
+    "compilador",
+    "juegos",
+    "tree-sitter"
+  ],
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Debuggers",
+    "Testing",
+    "Snippets",
+    "Themes",
+    "Linters",
+    "Formatters"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "workspaceContains:**/lich.toml",
+    "workspaceContains:**/*.lich",
+    "onDebugResolve:lich",
+    "onDebugDynamicConfigurations:lich"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "lich",
+        "aliases": [
+          "Lich",
+          "lich"
+        ],
+        "extensions": [
+          ".lich"
+        ],
+        "filenames": [
+          ".lich-version"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./images/file-light.png",
+          "dark": "./images/file-dark.png"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lich",
+        "scopeName": "source.lich",
+        "path": "./syntaxes/lich.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "lich",
+        "path": "./snippets/lich.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "Lich Gótico",
+        "uiTheme": "vs-dark",
+        "path": "./themes/lich-gothic-color-theme.json"
+      },
+      {
+        "label": "Lich Pergamino",
+        "uiTheme": "vs",
+        "path": "./themes/lich-parchment-color-theme.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "lich.run",
+        "title": "Ejecutar archivo",
+        "category": "Lich",
+        "icon": "$(play)"
+      },
+      {
+        "command": "lich.build",
+        "title": "Compilar (release)",
+        "category": "Lich",
+        "icon": "$(package)"
+      },
+      {
+        "command": "lich.check",
+        "title": "Comprobar errores",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.test",
+        "title": "Ejecutar pruebas",
+        "category": "Lich",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "lich.selectVersion",
+        "title": "Elegir versión de Lich",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.createEnv",
+        "title": "Crear entorno virtual (.lich-env)",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.explain",
+        "title": "Explicar un código de error",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.docs",
+        "title": "Abrir la documentación",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.newProject",
+        "title": "Nuevo proyecto",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.restart",
+        "title": "Volver a detectar Lich",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.debug",
+        "title": "Depurar archivo",
+        "category": "Lich",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "lich.bench",
+        "title": "Medir rendimiento (bench)",
+        "category": "Lich"
+      },
+      {
+        "command": "lich.runTest",
+        "title": "Ejecutar una prueba",
+        "category": "Lich"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "lich.run",
+          "when": "editorLangId == lich",
+          "group": "navigation@1"
+        },
+        {
+          "command": "lich.test",
+          "when": "editorLangId == lich",
+          "group": "navigation@2"
+        },
+        {
+          "command": "lich.debug",
+          "when": "editorLangId == lich",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "lich.run",
+          "when": "editorLangId == lich",
+          "group": "lich@1"
+        },
+        {
+          "command": "lich.check",
+          "when": "editorLangId == lich",
+          "group": "lich@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "lich.runTest",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "lich.run",
+        "key": "ctrl+f5",
+        "mac": "cmd+f5",
+        "when": "editorLangId == lich"
+      },
+      {
+        "command": "lich.build",
+        "key": "ctrl+shift+b",
+        "mac": "cmd+shift+b",
+        "when": "editorLangId == lich"
+      }
+    ],
+    "configuration": {
+      "title": "Lich",
+      "properties": {
+        "lich.path": {
+          "type": "string",
+          "default": "",
+          "description": "Ruta de lich (o lich.exe). Vacío = detectar sola: entorno virtual, PATH o instalación por defecto."
+        },
+        "lich.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Buscar errores al abrir y guardar archivos .lich."
+        },
+        "lich.debugger.path": {
+          "type": "string",
+          "default": "",
+          "description": "Ruta de gdb para depurar. Vacío = buscarlo en el PATH o en MSYS2."
+        }
+      }
+    },
+    "taskDefinitions": [
+      {
+        "type": "lich",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "run",
+              "build",
+              "test",
+              "check",
+              "fmt",
+              "bench"
+            ],
+            "description": "Orden de lich"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Argumentos extra, p. ej. [\"--release\"]"
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "lich",
+        "owner": "lich",
+        "source": "lich",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): error(?:\\[(E\\d+)\\])?: (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "code": 4,
+          "message": 5
+        },
+        "severity": "error"
+      },
+      {
+        "name": "lich-aviso",
+        "owner": "lich",
+        "source": "lich",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): aviso(?:\\[(W\\d+)\\])?: (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "code": 4,
+          "message": 5
+        },
+        "severity": "warning"
+      }
+    ],
+    "configurationDefaults": {
+      "[lich]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false,
+        "editor.formatOnSave": false
+      }
+    },
+    "breakpoints": [
+      {
+        "language": "lich"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "lich",
+        "label": "Lich (gdb)",
+        "languages": [
+          "lich"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Archivo .lich (o carpeta del proyecto) a depurar",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Argumentos del programa",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Carpeta de trabajo",
+                "default": "${workspaceFolder}"
+              },
+              "stopAtEntry": {
+                "type": "boolean",
+                "description": "Parar al empezar main",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "lich",
+            "request": "launch",
+            "name": "Lich: depurar",
+            "program": "${file}",
+            "args": []
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Lich: depurar",
+            "description": "Compila con símbolos y depura con gdb",
+            "body": {
+              "type": "lich",
+              "request": "launch",
+              "name": "Lich: depurar",
+              "program": "^\"\\${file}\"",
+              "args": []
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,167 @@
+==================
+Función con cuerpo de una línea
+==================
+
+fn doble(x: int) -> int => x * 2
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (arrow_body
+      (expression_statement
+        (binary_expression
+          (identifier)
+          (integer))))))
+
+==================
+Clase con herencia, init, propiedad y método abstracto
+==================
+
+abstract class Figura is Dibujable
+    private nombre: str = "x"
+    init(nombre: str)
+        self.nombre = nombre
+    fn area(self) -> f64
+    prop doble -> f64 => self.area() * 2
+
+---
+
+(source_file
+  (class_definition
+    (identifier)
+    (base_list
+      (type_identifier))
+    (class_body
+      (field_declaration
+        (visibility)
+        (identifier)
+        (type_identifier)
+        (string
+          (string_start)
+          (string_content)
+          (string_end)))
+      (constructor_definition
+        (parameters
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (block
+          (assignment
+            (member_access
+              (identifier)
+              (field_identifier))
+            (identifier))))
+      (function_definition
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)))
+        (type_identifier))
+      (property_definition
+        (identifier)
+        (type_identifier)
+        (arrow_body
+          (expression_statement
+            (binary_expression
+              (call
+                (member_access
+                  (identifier)
+                  (field_identifier))
+                (arguments))
+              (integer))))))))
+
+==================
+Interfaz y enum
+==================
+
+interface Forma
+    fn area(self) -> f64
+
+enum Color
+    Rojo, Verde
+    Azul = 4
+
+---
+
+(source_file
+  (interface_definition
+    (identifier)
+    (interface_body
+      (function_definition
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)))
+        (type_identifier))))
+  (enum_definition
+    (identifier)
+    (enum_body
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier)
+        (integer)))))
+
+==================
+Use, const, extern y test
+==================
+
+use math as m
+from os use getenv, args
+const MAX: int = 10
+extern fn puts(s: cstr) -> i32
+link "m"
+test "suma" => assert(1 + 1 == 2)
+
+---
+
+(source_file
+  (use_declaration
+    (dotted_name
+      (identifier))
+    (identifier))
+  (from_declaration
+    (dotted_name
+      (identifier))
+    (identifier)
+    (identifier))
+  (const_declaration
+    (identifier)
+    (type_identifier)
+    (integer))
+  (extern_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier))
+  (native_directive
+    (string
+      (string_start)
+      (string_content)
+      (string_end)))
+  (test_declaration
+    (string
+      (string_start)
+      (string_content)
+      (string_end))
+    (arrow_body
+      (expression_statement
+        (call
+          (identifier)
+          (arguments
+            (comparison
+              (binary_expression
+                (integer)
+                (integer))
+              (integer))))))))

@@ -1,0 +1,294 @@
+## app — aplicaciones de escritorio con pantallas, secciones, diálogos y ajustes.
+##
+## Una App muestra una pantalla (Screen) cada vez y guarda una pila para volver atrás.
+## Cada pantalla dibuja su interfaz con std/ui en build(). Además:
+##   * secciones con barra lateral (como una app de ajustes o un gestor),
+##   * diálogos de confirmación sin bloquear el bucle (modo inmediato),
+##   * avisos temporales (toasts), atajos de teclado y desplazamiento con la rueda,
+##   * ajustes con tipo que se guardan solos entre ejecuciones.
+##
+##     use app
+##     use ui
+##
+##     class Inicio is app.Screen
+##         clicks: int = 0
+##         fn title(self) -> str => "Inicio"
+##         fn build(self, a: app.App)
+##             ui.label("Has pulsado $self.clicks veces")
+##             if ui.button("Pulsar") => self.clicks += 1
+##             if ui.button("Borrar") => a.confirm("borrar", "¿Poner el contador a cero?")
+##             if a.answer("borrar") == app.YES => self.clicks = 0
+##
+##     class Ajustes is app.Screen
+##         fn title(self) -> str => "Ajustes"
+##         fn build(self, a: app.App)
+##             a.dark = ui.checkbox("Tema oscuro", a.dark)
+##
+##     fn main()
+##         let a = app.App(name: "Mi app")
+##         a.section(Inicio(), "⌂")             // con secciones aparece la barra lateral
+##         a.section(Ajustes(), "≡")
+##         app.run(a)
+##
+## Para una app de una sola pantalla basta:  app.run(app.App(name: "Mi app"), Inicio())
+
+use game
+use ui
+use fs
+use os
+
+## Respuestas de un diálogo (a.answer).
+const NONE = 0
+const YES = 1
+const NO = 2
+
+const BAR_H: f64 = 52
+const SIDE_W: f64 = 210
+
+class Screen
+    ## Título que aparece en la barra superior (y en la barra lateral si es una sección).
+    fn title(self) -> str => ""
+    ## Se llama al mostrar la pantalla.
+    fn enter(self, a: App)
+        return
+    ## Dibuja la interfaz (se llama en cada fotograma).
+    fn build(self, a: App)
+        ui.label("Pantalla vacía: sobrescribe build()")
+    ## Se llama al salir de la pantalla (con back, replace o al cambiar de sección).
+    fn leave(self, a: App)
+        return
+
+class App
+    name: str = "Lich App"
+    width: int = 900
+    height: int = 600
+    dark: bool = true
+    stack: List<Screen>
+    sections: List<Screen>
+    icons: List<str>
+    section_index: int = 0
+    toast_text: str = ""
+    toast_until: f64 = 0
+    quit: bool = false
+    settings: Map<str, str>
+    dialog_id: str = ""
+    dialog_text: str = ""
+    dialog_result_id: str = ""
+    dialog_result: int = 0
+
+    // ------------------------------------------------------------ navegación
+    ## Abre una pantalla encima de la actual (con botón «atrás»).
+    fn push(self, s: Screen)
+        self.stack.push(s)
+        ui.scroll_to_top()
+        s.enter(self)
+
+    ## Vuelve a la pantalla anterior.
+    fn back(self)
+        if self.stack.len > 1
+            let s = self.stack.pop()
+            s.leave(self)
+            ui.scroll_to_top()
+
+    ## Cambia la pantalla actual por otra.
+    fn replace(self, s: Screen)
+        if self.stack.len > 0
+            let old = self.stack.pop()
+            old.leave(self)
+        self.push(s)
+
+    ## Pantalla visible.
+    fn current(self) -> Screen => self.stack[self.stack.len - 1]
+
+    ## Añade una sección a la barra lateral (icono opcional: una letra o símbolo, p. ej. "✓" "Σ" "≡" "⌂").
+    fn section(self, s: Screen, icon: str = "•")
+        self.sections.push(s)
+        self.icons.push(icon)
+
+    ## Va a la sección número i (empieza en 0).
+    fn go(self, i: int)
+        if i < 0 or i >= self.sections.len or (i == self.section_index and self.stack.len == 1) => return
+        while self.stack.len > 0
+            let s = self.stack.pop()
+            s.leave(self)
+        self.section_index = i
+        self.push(self.sections[i])
+
+    // ------------------------------------------------------------ avisos y diálogos
+    ## Muestra un aviso temporal en la parte inferior.
+    fn toast(self, text: str, seconds: f64 = 2.5)
+        self.toast_text = text
+        self.toast_until = game.time() + seconds
+
+    ## Abre un diálogo de confirmación (Sí / No). La respuesta llega con answer(id).
+    fn confirm(self, id: str, question: str)
+        self.dialog_id = id
+        self.dialog_text = question
+
+    ## Respuesta del diálogo `id`: app.YES, app.NO o app.NONE (todavía nada). Se lee una vez.
+    fn answer(self, id: str) -> int
+        if self.dialog_result_id != id => return NONE
+        let r = self.dialog_result
+        self.dialog_result_id = ""
+        self.dialog_result = NONE
+        return r
+
+    ## ¿Hay un diálogo abierto?
+    fn has_dialog(self) -> bool => self.dialog_id != ""
+
+    // ------------------------------------------------------------ atajos
+    ## ¿Se ha pulsado Ctrl + tecla en este fotograma?  if a.ctrl(game.KEY_S) => guardar()
+    fn ctrl(self, key: i64) -> bool
+        let control = game.key_down(game.KEY_CTRL)
+        return control and game.key_pressed(key) and not self.has_dialog()
+
+    // ------------------------------------------------------------ ajustes guardados
+    ## Ajuste de texto guardado entre ejecuciones (en la carpeta del usuario).
+    fn setting(self, key: str, default: str = "") -> str => self.settings.get(key, default)
+    fn setting_bool(self, key: str, default: bool = false) -> bool => self.settings.get(key, "1" if default else "0") == "1"
+    fn setting_int(self, key: str, default: i64 = 0) -> i64
+        if not self.settings.has(key) => return default
+        return self.settings[key].to_int()
+    fn setting_float(self, key: str, default: f64 = 0) -> f64
+        if not self.settings.has(key) => return default
+        return self.settings[key].to_float()
+
+    ## Guarda un ajuste.
+    fn set_setting(self, key: str, value: str)
+        if self.settings.get(key, "\u{1}") == value => return
+        self.settings[key] = value
+        self._save()
+    fn set_bool(self, key: str, value: bool) => self.set_setting(key, "1" if value else "0")
+    fn set_int(self, key: str, value: i64) => self.set_setting(key, value.to_str())
+    fn set_float(self, key: str, value: f64) => self.set_setting(key, value.to_str())
+
+    fn _file(self) -> str
+        var home = os.env("USERPROFILE")
+        if home == "" => home = os.env("HOME")
+        fs.mkdir(home + "/.lich")
+        fs.mkdir(home + "/.lich/apps")
+        return home + "/.lich/apps/" + self.name.lower().replace(" ", "_") + ".ini"
+
+    fn _load(self)
+        let text = fs.read(self._file())
+        for line in text.lines()
+            let k = line.find("=")
+            if k > 0 => self.settings[line[..k].trim()] = line[k + 1..].trim()
+        if self.settings.has("dark") => self.dark = self.settings["dark"] == "1"
+
+    fn _save(self)
+        var out = ""
+        for k, v in self.settings
+            out += "$k=$v\n"
+        fs.write(self._file(), out)
+
+    // ------------------------------------------------------------ dibujo del marco
+    fn _left(self) -> f64 => SIDE_W if self.sections.len > 0 else 0.0
+
+    fn _bar(self)
+        let t = ui.theme()
+        let left = self._left()
+        let w = game.width() as f64
+        game.rect(left, 0, w - left, BAR_H, t.panel)
+        game.rect(left, BAR_H, w - left, 1, t.border)
+        var x = left + 18
+        if self.stack.len > 1
+            let over = not self.has_dialog() and game.mouse_y() < BAR_H and game.mouse_x() >= left and game.mouse_x() < left + 52
+            game.text("←", left + 18, 12, 24, t.accent if over else t.text)
+            if over and game.mouse_pressed(game.MOUSE_LEFT) => self.back()
+            x = left + 56
+        let title = self.current().title()
+        game.text(title if title != "" else self.name, x, 14, 20, t.text)
+
+    fn _sidebar(self)
+        if self.sections.len == 0 => return
+        let t = ui.theme()
+        let h = game.height() as f64
+        game.rect(0, 0, SIDE_W, h, t.panel)
+        game.rect(SIDE_W, 0, 1, h, t.border)
+        game.text(self.name, 20, 15, 19, t.text)
+        var y = BAR_H + 10
+        for i in 0..self.sections.len
+            let activa = i == self.section_index
+            let over = not self.has_dialog() and game.mouse_x() < SIDE_W and game.mouse_y() >= y and game.mouse_y() < y + 40
+            if activa or over
+                game.round_rect(10, y, SIDE_W - 20, 40, 8, t.field if not activa else game.fade(t.accent, 0.22))
+            if activa => game.round_rect(10, y + 10, 3, 20, 2, t.accent)
+            game.text(self.icons[i], 24, y + 10, 18, t.accent if activa else t.muted)
+            let titulo = self.sections[i].title()
+            game.text(titulo if titulo != "" else "Sección $(i + 1)", 54, y + 10, 17, t.text if activa else t.muted)
+            if over and game.mouse_pressed(game.MOUSE_LEFT) => self.go(i)
+            y += 46
+
+    fn _toast(self)
+        if game.time() > self.toast_until or self.toast_text == "" => return
+        let t = ui.theme()
+        let left = self._left()
+        let tw = game.text_width(self.toast_text, 16) + 32
+        let x = left + (game.width() - left - tw) / 2
+        let y = game.height() - 64.0
+        game.round_rect(x, y, tw, 40, 10, t.panel)
+        game.round_rect(x, y + 37, tw, 3, 2, t.accent)
+        game.text(self.toast_text, x + 16, y + 10, 16, t.text)
+
+    fn _dialog(self)
+        if not self.has_dialog() => return
+        let t = ui.theme()
+        let w = game.width() as f64
+        let h = game.height() as f64
+        game.rect(0, 0, w, h, game.rgba(0, 0, 0, 140))
+        let dw = min(460.0, w - 40)
+        let dh = 170.0
+        let x = (w - dw) / 2
+        let y = (h - dh) / 2
+        game.round_rect(x, y, dw, dh, 14, t.panel)
+        game.text(self.dialog_text, x + 24, y + 30, 18, t.text)
+        var respuesta = NONE
+        let bw = 110.0
+        let by = y + dh - 60
+        let botones = [["Sí", "1"], ["No", "2"]]
+        for k in 0..2
+            let bx = x + dw - (bw + 14) * (2 - k) - 10
+            let over = game.mouse_x() >= bx and game.mouse_x() < bx + bw and game.mouse_y() >= by and game.mouse_y() < by + 40
+            let fondo = t.accent if k == 0 else t.field
+            game.round_rect(bx, by, bw, 40, 9, game.mix(fondo, t.text, 0.12) if over else fondo)
+            game.text_center(botones[k][0], bx + bw / 2, by + 10, 17, game.WHITE if k == 0 else t.text)
+            if over and game.mouse_pressed(game.MOUSE_LEFT) => respuesta = botones[k][1].to_int()
+        if game.key_pressed(game.KEY_ENTER) => respuesta = YES
+        if game.key_pressed(game.KEY_ESCAPE) => respuesta = NO
+        if respuesta != NONE
+            self.dialog_result_id = self.dialog_id
+            self.dialog_result = respuesta
+            self.dialog_id = ""
+
+## Ejecuta la aplicación. Si hay secciones se empieza por la primera; si no, por `first`.
+fn run(a: App, first: Screen = nil)
+    a._load()
+    game.open(a.width, a.height, a.name)
+    if a.sections.len > 0
+        a.section_index = 0
+        a.push(a.sections[0])
+    elif first != nil
+        a.push(first)
+    else
+        a.push(Screen())
+    var oscuro = a.dark
+    while game.running() and not a.quit
+        let con_dialogo = a.has_dialog()
+        ui.block(con_dialogo)
+        ui.begin(a.dark, a._left() as f32, (BAR_H - 8) as f32)
+        a.current().build(a)
+        ui.end()
+        a._bar()
+        a._sidebar()
+        a._toast()
+        ui.block(false)
+        if con_dialogo
+            a._dialog()
+        elif game.key_pressed(game.KEY_ESCAPE)
+            a.back()
+        game.present()
+        if a.dark != oscuro
+            oscuro = a.dark
+            a.set_bool("dark", a.dark)
+    game.close()

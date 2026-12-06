@@ -1,0 +1,78 @@
+# net — sockets TCP y UDP (juegos en red, chats, protocolos propios).
+#
+#   use net
+#   # servidor
+#   let srv = net.listen(9000)
+#   let cli = srv.accept()
+#   print(cli.recv())
+#   cli.send("¡hola!")
+#   # cliente
+#   let c = net.connect("127.0.0.1", 9000)
+#   c.send("ping")
+#
+#   # UDP (ideal para juegos en tiempo real)
+#   let u = net.udp(9001)
+#   u.send_to("127.0.0.1", 9002, "posición 10 20")
+#   let p = u.recv()          # p.data, p.host, p.port
+
+csource "lich_net.c"
+link "ws2_32"
+
+extern fn lich_net_listen(port: i64) -> i64
+extern fn lich_net_accept(srv: i64) -> i64
+extern fn lich_net_connect(host: str, port: i64) -> i64
+extern fn lich_net_recv(fd: i64, max: i64) -> str
+extern fn lich_net_recv_all(fd: i64) -> str
+extern fn lich_net_send(fd: i64, data: str) -> bool
+extern fn lich_net_close(fd: i64)
+extern fn lich_net_set_nonblocking(fd: i64, on: bool)
+extern fn lich_net_set_timeout(fd: i64, ms: i64)
+extern fn lich_net_udp_open(port: i64) -> i64
+extern fn lich_net_udp_send(fd: i64, host: str, port: i64, data: str) -> bool
+extern fn lich_net_udp_recv(fd: i64, host: *str, port: *i64) -> str
+
+struct Socket
+    fd: i64
+
+    fn ok(self) -> bool => self.fd >= 0
+    ## Envía datos (true si se enviaron todos).
+    fn send(self, data: str) -> bool => lich_net_send(self.fd, data)
+    ## Envía una línea terminada en "\n".
+    fn send_line(self, s: str) -> bool => lich_net_send(self.fd, s + "\n")
+    ## Recibe hasta `max` bytes ("" si la conexión se cerró o no hay datos en modo no bloqueante).
+    fn recv(self, max: i64 = 65536) -> str => lich_net_recv(self.fd, max)
+    ## Recibe hasta que el otro lado cierre.
+    fn recv_all(self) -> str => lich_net_recv_all(self.fd)
+    ## Acepta una conexión entrante (sólo servidores).
+    fn accept(self) -> Socket => Socket(lich_net_accept(self.fd))
+    ## En modo no bloqueante recv/accept vuelven enseguida (útil en el bucle de un juego).
+    fn nonblocking(self, on: bool = true) => lich_net_set_nonblocking(self.fd, on)
+    fn timeout(self, ms: i64) => lich_net_set_timeout(self.fd, ms)
+    fn close(self) => lich_net_close(self.fd)
+
+## Servidor TCP escuchando en `port`.
+fn listen(port: i64) -> Socket => Socket(lich_net_listen(port))
+## Conecta a un servidor TCP.
+fn connect(host: str, port: i64) -> Socket => Socket(lich_net_connect(host, port))
+
+struct Packet
+    data: str
+    host: str
+    port: i64
+
+struct Udp
+    fd: i64
+
+    fn ok(self) -> bool => self.fd >= 0
+    fn send_to(self, host: str, port: i64, data: str) -> bool => lich_net_udp_send(self.fd, host, port, data)
+    ## Recibe un paquete (data vacío si no hay y el socket es no bloqueante).
+    fn recv(self) -> Packet
+        var h = ""
+        var p = 0
+        let d = lich_net_udp_recv(self.fd, &h, &p)
+        return Packet(d, h, p)
+    fn nonblocking(self, on: bool = true) => lich_net_set_nonblocking(self.fd, on)
+    fn close(self) => lich_net_close(self.fd)
+
+## Socket UDP en `port` (0 = cualquiera).
+fn udp(port: i64 = 0) -> Udp => Udp(lich_net_udp_open(port))

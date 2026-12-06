@@ -1,0 +1,27 @@
+# mem — memoria de bajo nivel (para motores, buffers y FFI).
+#
+#   use mem
+#   let buf = mem.alloc(1024)      # *u8 de 1024 bytes a cero
+#   defer mem.free(buf)
+
+cinclude "lich_rt.h"
+cinclude "<string.h>"
+extern fn lich_alloc(size: i64) -> *void
+extern fn lich_free(p: *void)
+extern fn lich_temp_used() -> i64
+extern fn memcpy(dst: *void, src: *void, n: u64) -> *void
+extern fn memset(dst: *void, v: i32, n: u64) -> *void
+extern fn memcmp(a: *void, b: *void, n: u64) -> i32
+
+## Reserva `size` bytes a cero.
+fn alloc(size: i64) -> *u8 => lich_alloc(size) as *u8
+## Libera memoria reservada con alloc.
+fn free(p: *void) => lich_free(p)
+## Copia `n` bytes.
+fn copy(dst: *void, src: *void, n: i64) => memcpy(dst, src, n as u64)
+## Rellena `n` bytes con `v`.
+fn fill(dst: *void, v: u8, n: i64) => memset(dst, v as i32, n as u64)
+## Compara `n` bytes (true si son iguales).
+fn equal(a: *void, b: *void, n: i64) -> bool => memcmp(a, b, n as u64) == 0
+## Bytes usados por el arena temporal (textos intermedios).
+fn temp_used() -> i64 => lich_temp_used()

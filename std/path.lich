@@ -1,0 +1,110 @@
+# path — rutas de archivos multiplataforma.
+#
+#   use path
+#   let p = path.join("datos", "partidas", "slot1.json")
+#   print(path.stem(p), path.ext(p), path.dir(p))
+
+use os
+
+extern fn lich_path_cwd() -> str
+extern fn lich_path_chdir(p: str) -> bool
+extern fn lich_path_abs(p: str) -> str
+
+## Separador del sistema ("\" en Windows, "/" en el resto).
+fn sep() -> str => "\\" if os.is_windows() else "/"
+
+fn _is_sep(c: u8) -> bool => c == '/' or c == '\\'
+
+## Une partes de una ruta.
+fn join(a: str, b: str, c: str = "", d: str = "") -> str
+    // usa el separador del sistema en toda la ruta: en Windows algunos programas
+    // interpretan "C:\carpeta/sub" como una opción /sub
+    let s = sep()
+    var r = a
+    for part in [b, c, d]
+        if part.is_empty() => continue
+        if r.is_empty() or _is_sep(r[r.len - 1])
+            r += part
+        else
+            r += s + part
+    if os.is_windows() => r = r.replace("/", "\\")
+    return r
+
+## Carpeta que contiene la ruta: "a/b/c.txt" -> "a/b"
+fn dir(p: str) -> str
+    var i = p.len - 1
+    while i >= 0
+        if _is_sep(p[i]) => return p[0..i] if i > 0 else p[0..1]
+        i -= 1
+    return "."
+
+## Nombre final: "a/b/c.txt" -> "c.txt"
+fn base(p: str) -> str
+    var i = p.len - 1
+    while i >= 0
+        if _is_sep(p[i]) => return p[i + 1..]
+        i -= 1
+    return p
+
+## Extensión sin punto: "c.txt" -> "txt"
+fn ext(p: str) -> str
+    let b = base(p)
+    let i = b.last_find(".")
+    if i <= 0 => return ""
+    return b[i + 1..]
+
+## Nombre sin extensión: "a/c.txt" -> "c"
+fn stem(p: str) -> str
+    let b = base(p)
+    let i = b.last_find(".")
+    if i <= 0 => return b
+    return b[0..i]
+
+## Cambia la extensión: ("a/c.txt", "md") -> "a/c.md"
+fn with_ext(p: str, e: str) -> str
+    let s = stem(p)
+    let d = dir(p)
+    let name = s + "." + e if not e.is_empty() else s
+    if d == "." and not p.starts_with(".") => return name
+    // conserva el separador que ya tenía la ruta
+    let corte = p.len - base(p).len
+    return p[..corte] + name
+
+## Normaliza: quita "." y resuelve "..", usa "/".
+fn normalize(p: str) -> str
+    let parts = p.replace("\\", "/").split("/")
+    defer parts.free()
+    var out: [str] = []
+    defer out.free()
+    let absolute = p.starts_with("/") or p.starts_with("\\")
+    for part in parts
+        if part.is_empty() or part == "." => continue
+        if part == ".." and out.len > 0 and out.last() != ".."
+            out.pop()
+        else
+            out.push(part)
+    let r = out.join("/")
+    if absolute => return "/" + r
+    return r if not r.is_empty() else "."
+
+fn is_abs(p: str) -> bool => p.starts_with("/") or p.starts_with("\\") or (p.len > 2 and p[1] == ':')
+## Ruta absoluta.
+fn abs(p: str) -> str => lich_path_abs(p)
+## Carpeta de trabajo actual.
+fn cwd() -> str => lich_path_cwd()
+## Cambia la carpeta de trabajo.
+fn chdir(p: str) -> bool => lich_path_chdir(p)
+## Carpeta del usuario.
+fn home() -> str
+    let h = os.env("USERPROFILE")
+    return h if not h.is_empty() else os.env("HOME")
+
+test "rutas"
+    assert_eq(join("a", "b", "c.txt"), "a\\b\\c.txt" if os.is_windows() else "a/b/c.txt")
+    assert_eq(join("C:\\x", "y/z.txt"), "C:\\x\\y\\z.txt" if os.is_windows() else "C:\\x/y/z.txt")
+    assert_eq(dir("a/b/c.txt"), "a/b")
+    assert_eq(base("a/b/c.txt"), "c.txt")
+    assert_eq(ext("x/foto.png"), "png")
+    assert_eq(stem("x/foto.png"), "foto")
+    assert_eq(normalize("a/./b/../c"), "a/c")
+    assert_eq(with_ext("a/c.txt", "md"), "a/c.md")

@@ -1,0 +1,26 @@
+# Lich servidor_web — servidor web con el framework `web`
+use web
+
+fn inicio(req: web.Request) -> web.Response
+    return web.html("<h1>¡Hola desde Lich servidor_web!</h1><p>Servido por Lich ⚡</p><a href='/api/saludo?nombre=Ana'>API</a>")
+
+fn saludo(req: web.Request) -> web.Response
+    let nombre = req.query_or("nombre", "mundo")
+    var j = web.Json()
+    j.obj_begin()
+    j.key("saludo")
+    j.str("Hola, {nombre}")
+    j.key("ruta")
+    j.str(req.path)
+    j.obj_end()
+    return web.json(j.done())
+
+fn usuario(req: web.Request) -> web.Response
+    return web.text("Usuario #{req.param("id")}")
+
+fn main()
+    var app = web.App()
+    app.get("/", inicio)
+    app.get("/api/saludo", saludo)
+    app.get("/usuarios/:id", usuario)
+    app.listen(8080)

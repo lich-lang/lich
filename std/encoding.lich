@@ -1,0 +1,25 @@
+# encoding — base64, hexadecimal y URL.
+#
+#   use encoding
+#   let b = encoding.base64("hola")         # "aG9sYQ=="
+#   print(encoding.from_base64(b))          # hola
+
+extern fn lich_enc_base64(s: str) -> str
+extern fn lich_enc_unbase64(s: str) -> str
+extern fn lich_enc_hex(s: str) -> str
+extern fn lich_enc_unhex(s: str) -> str
+extern fn lich_enc_url(s: str) -> str
+
+fn base64(s: str) -> str => lich_enc_base64(s)
+fn from_base64(s: str) -> str => lich_enc_unbase64(s)
+fn hex(s: str) -> str => lich_enc_hex(s)
+fn from_hex(s: str) -> str => lich_enc_unhex(s)
+## Codifica para usar en URLs: "a b&c" -> "a%20b%26c"
+fn url(s: str) -> str => lich_enc_url(s)
+
+test "codificaciones"
+    assert_eq(base64("hola"), "aG9sYQ==")
+    assert_eq(from_base64("aG9sYQ=="), "hola")
+    assert_eq(hex("AB"), "4142")
+    assert_eq(from_hex("4142"), "AB")
+    assert_eq(url("a b&c"), "a%20b%26c")

@@ -1,0 +1,356 @@
+// Genera la documentación de Lich en un único archivo HTML que funciona SIN CONEXIÓN.
+// Escrito en Lich (usa los módulos regex, encoding, fs y path).
+//
+//   lich run tools/build_docs.lich     ->  docs/site/index.html
+//
+// * Todo va dentro del archivo (estilos, buscador, imágenes, diagramas): se abre con
+//   doble clic o con `lich docs`, y se puede publicar tal cual en GitHub Pages.
+// * La plantilla (CSS y JavaScript) está en tools/docs_template.html.
+// * Markdown propio. Extras:
+//       ```lich ... ```            código Lich resaltado (```lich ejercicio: igual, sin comprobar)
+//       ```svg ... ```             diagrama SVG incrustado tal cual
+//       > **Consejo:** ...         cuadros destacados (Consejo, Nota, Atención, Ejercicio...)
+//       <details><summary>…</summary> ... </details>   soluciones plegables
+//       [[Ctrl+S]]                 teclas
+use fs
+use path
+use regex
+use encoding
+
+// orden de la barra lateral: parte y prefijos de archivo
+const PARTES = [
+    ["Empezar", "00 01 02 03 40 31"],
+    ["El lenguaje", "04 05 06 07 28 08 09 10 29 25 26 41"],
+    ["Librerías y frameworks", "12 13 34 14 15 35 16 33 42 43"],
+    ["Herramientas", "18 30 32 27 17 19 11 36"],
+    ["Practicar", "37 38 39 21"],
+    ["Por dentro", "20 23 22 24"],
+]
+
+const KW = "fn|let|var|const|struct|class|interface|enum|if|elif|else|while|for|in|loop|break|continue|return|match|use|from|as|and|or|not|defer|new|sizeof|extern|op|by|test|type|link|cinclude|csource|pub|private|every|after|repeat|swap|auto|tweak|bench|is|init|deinit|then|inline|export|hot|cold|unchecked|noinline|prop|abstract|requires|ensures"
+const TIPOS = "i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|int|uint|float|byte|bool|str|cstr|void|List|Map|Array|Ptr"
+
+var raiz = ""
+var docs_dir = ""
+var cache_img: Map<str, str> = {}
+
+fn esc(s: str) -> str => s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+fn esc_attr(s: str) -> str => esc(s).replace("\"", "&quot;")
+
+// ------------------------------------------------------------------ resaltado de Lich
+var re_tok: regex.Regex = nil
+var re_interp: regex.Regex = nil
+const CLASES = ["", "cd", "c", "s", "s", "n", "k", "t", "k2", "t2", "f", "k2"]
+
+fn resaltar(code: str) -> str
+    if re_tok == nil
+        re_tok = regex.compile(r"(##.*$)|((?:#|//).*$)|" + "(r?\"(?:\\\\.|[^\"\\\\\n])*\")" + r"|('(?:\\.|[^'])')" +
+            r"|(\b0[xXbBoO][0-9a-fA-F_]+\b|\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?(?:ms|min|s|h|deg|rad|kb|mb|gb)?\b%?)" +
+            r"|(\b(?:" + KW + r")\b)|(\b(?:" + TIPOS + r")\b)|(\b(?:true|false|nil|self|super)\b)|(\b[A-Z][A-Za-z0-9_]*\b)" +
+            r"|(\b[a-z_][A-Za-z0-9_]*(?=\())|(@\w+)", "m")
+        re_interp = regex.compile(r"\{[A-Za-z0-9_(\[\-.!][^{}]*\}|\$\([^)]*\)|\$[A-Za-z_][\w.]*")
+    var out: [str] = []
+    var pos = 0
+    for m in re_tok.find_all(code)
+        out.push(esc(code.slice(pos, m.start)))
+        var grupo = 1
+        while grupo < 12 and m.spans[grupo * 2] < 0 => grupo += 1
+        let t = m.text
+        if grupo == 3
+            var e = esc(t)
+            if not t.starts_with("r") => e = re_interp.replace(e, "<span class=\"int\">$0</span>")
+            out.push("<span class=\"s\">" + e + "</span>")
+        else
+            out.push("<span class=\"" + CLASES[grupo] + "\">" + esc(t) + "</span>")
+        pos = m.end
+    out.push(esc(code.slice(pos, code.len)))
+    return out.join("")
+
+// ------------------------------------------------------------------ texto en línea
+fn slug(s: str) -> str
+    var t = regex.replace(r"<[^>]+>", s, "").lower()
+    t = regex.replace(r"[`*]", t, "")
+    t = regex.replace(r"[^a-z0-9áéíóúñü]+", t, "-")
+    while t.starts_with("-") => t = t.slice(1, t.len)
+    while t.ends_with("-") => t = t.slice(0, t.len - 1)
+    return t
+
+fn imagen(src: str) -> str
+    var p = path.normalize(path.join(docs_dir, src))
+    if not fs.exists(p) => p = path.normalize(path.join(raiz, src))
+    if cache_img.has(p) => return cache_img[p]
+    var r = src
+    if fs.exists(p)
+        let mime = "image/svg+xml" if p.ends_with(".svg") else "image/png"
+        r = "data:" + mime + ";base64," + encoding.base64(fs.read(p))
+    cache_img[p] = r
+    return r
+
+fn enlace(m: regex.Match) -> str
+    let etiqueta = m.group(1)
+    var url = m.group(2)
+    if not url.starts_with("http://") and not url.starts_with("https://")
+        let hash = url.find("#")
+        let base = url.slice(0, hash) if hash >= 0 else url
+        let ancla = url.slice(hash + 1, url.len) if hash >= 0 else ""
+        let nombre = path.base(base)
+        if nombre.ends_with(".md")
+            url = "#" + (ancla if not ancla.is_empty() else "doc-" + nombre.slice(0, nombre.len - 3).lower())
+    let ext = " target=\"_blank\" rel=\"noopener\"" if url.starts_with("http") else ""
+    return "<a href=\"" + url + "\"" + ext + ">" + etiqueta + "</a>"
+
+fn img_tag(m: regex.Match) -> str => "<img alt=\"" + m.group(1) + "\" src=\"" + imagen(m.group(2)) + "\" loading=\"lazy\">"
+
+var codigos: [str] = []
+fn guardar_codigo(m: regex.Match) -> str
+    codigos.push("<code>" + esc(m.group(1)) + "</code>")
+    return "\u{1}" + (codigos.len - 1).to_str() + "\u{1}"
+fn devolver_codigo(m: regex.Match) -> str => codigos[m.group(1).to_int()]
+
+var re_l: [regex.Regex] = []
+
+fn preparar_en_linea()
+    for p in [r"^\s*</?(p|img|h1|br|b|kbd|span|summary|details|div)\b", r"`([^`]+)`", r"!\[([^\]]*)\]\(([^)]+)\)",
+              r"\[([^\]]+)\]\(([^)]+)\)", r"&lt;(https?://[^&]+)&gt;", r"\*\*([^*]+)\*\*",
+              r"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])", r"\[\[([^\]]+)\]\]", "\u{1}(\\d+)\u{1}"]
+        re_l.push(regex.compile(p))
+
+fn en_linea(texto: str) -> str
+    if re_l.is_empty() => preparar_en_linea()
+    if re_l[0].test(texto) => return texto
+    codigos.clear()
+    var t = re_l[1].replace_with(texto, guardar_codigo)
+    t = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    t = re_l[2].replace_with(t, img_tag)
+    t = re_l[3].replace_with(t, enlace)
+    t = re_l[4].replace(t, "<a href=\"$1\" target=\"_blank\" rel=\"noopener\">$1</a>")
+    t = re_l[5].replace(t, "<strong>$1</strong>")
+    t = re_l[6].replace(t, "<em>$1</em>")
+    t = re_l[7].replace(t, "<kbd>$1</kbd>")
+    return re_l[8].replace_with(t, devolver_codigo)
+
+// ------------------------------------------------------------------ bloques
+fn tipo_cuadro(titulo: str) -> str
+    let t = titulo.trim().lower()
+    if t == "consejo" or t == "para principiantes" or t == "truco" => return "tip"
+    if t == "nota" or t == "recuerda" => return "note"
+    if t == "atención" or t == "atencion" or t == "importante" => return "warn"
+    if t == "ejercicio" => return "ex"
+    return ""
+
+fn nombre_lenguaje(lang: str) -> str
+    match lang
+        "lich" => return "Lich"
+        "sh" => return "terminal"
+        "powershell" => return "PowerShell"
+        "text" => return ""
+        "c" => return "C"
+        "py", "python" => return "Python"
+        "cs" => return "C#"
+        "toml" => return "TOML"
+        "json" => return "JSON"
+        "js" => return "JavaScript"
+        "scheme" => return "Consulta tree-sitter (.scm)"
+        "lua" => return "Lua"
+        else => return lang
+    return lang
+
+class Indice
+    ids: [str]
+    titulos: [str]
+
+fn md_a_html(md: str, indice: Indice) -> str
+    let lineas = md.replace("\r\n", "\n").split("\n")
+    var out: [str] = []
+    var parrafo: [str] = []
+    var i = 0
+    let re_titulo = regex.compile(r"^(#{1,4})\s+(.*)$")
+    let re_sep_tabla = regex.compile(r"^\|[\s:|-]+\|?$")
+    let re_lista = regex.compile(r"^(\s*)([*-]|\d+\.)\s+(.*)$")
+    let re_cuadro = regex.compile(r"^\*\*([^*:]+):?\*\*:?\s*")
+    let re_celdas = regex.compile(r"(?<!\\)\|")
+    while i < lineas.len
+        let ln = lineas[i]
+        if ln.starts_with("```")
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            var lang = ln.slice(3, ln.len).trim()
+            if lang.contains(" ") => lang = lang.slice(0, lang.find(" "))
+            var codigo: [str] = []
+            i += 1
+            while i < lineas.len and not lineas[i].starts_with("```")
+                codigo.push(lineas[i])
+                i += 1
+            i += 1
+            let cuerpo = codigo.join("\n")
+            if lang == "svg"
+                out.push("<figure class=\"diagram\">" + cuerpo + "</figure>")
+                continue
+            let dentro = resaltar(cuerpo) if lang == "lich" else esc(cuerpo)
+            let clase = lang if not lang.is_empty() else "plain"
+            out.push("<div class=\"codebox\"><div class=\"codebar\"><span>" + nombre_lenguaje(lang) + "</span><button class=\"copy\">Copiar</button></div>" +
+                "<pre class=\"code " + clase + "\"><code>" + dentro + "</code></pre></div>")
+            continue
+        let mt = re_titulo.find(ln)
+        if mt != nil
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            let nivel = mt.group(1).len
+            let texto = en_linea(mt.group(2))
+            let hid = slug(mt.group(2))
+            if nivel == 2
+                indice.ids.push(hid)
+                indice.titulos.push(regex.replace(r"<[^>]+>", texto, ""))
+            if nivel > 1
+                out.push("<h$nivel id=\"$hid\"><a class=\"anchor\" href=\"#$hid\" aria-label=\"enlace\"></a>$texto</h$nivel>")
+            i += 1
+            continue
+        if ln.starts_with("|") and i + 1 < lineas.len and re_sep_tabla.test(lineas[i + 1])
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            var t: [str] = ["<div class='tw'><table><thead><tr>"]
+            for h in recortar_barras(ln).split("|")
+                t.push("<th>" + en_linea(h.trim()) + "</th>")
+            t.push("</tr></thead><tbody>")
+            i += 2
+            while i < lineas.len and lineas[i].starts_with("|")
+                t.push("<tr>")
+                for c in re_celdas.split(recortar_barras(lineas[i]))
+                    t.push("<td>" + en_linea(c.trim().replace("\\|", "|")) + "</td>")
+                t.push("</tr>")
+                i += 1
+            t.push("</tbody></table></div>")
+            out.push(t.join(""))
+            continue
+        if ln.starts_with(">")
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            var cita: [str] = []
+            while i < lineas.len and lineas[i].starts_with(">")
+                cita.push(lineas[i].slice(1, lineas[i].len).trim())
+                i += 1
+            let texto = cita.join(" ")
+            let mc = re_cuadro.find(texto)
+            let tipo = tipo_cuadro(mc.group(1)) if mc != nil else ""
+            if not tipo.is_empty()
+                out.push("<div class=\"callout " + tipo + "\"><b>" + mc.group(1).trim() + "</b><div>" + en_linea(texto.slice(mc.end, texto.len)) + "</div></div>")
+            else
+                out.push("<blockquote>" + en_linea(texto) + "</blockquote>")
+            continue
+        let ml = re_lista.find(ln)
+        if ml != nil and not ln.starts_with("---")
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            let ordenada = ml.group(2).byte(0) >= '0' and ml.group(2).byte(0) <= '9'
+            var items: [str] = []
+            while i < lineas.len
+                let mm = re_lista.find(lineas[i])
+                if mm != nil
+                    items.push(mm.group(3))
+                elif lineas[i].starts_with("  ") and not lineas[i].trim().is_empty() and not items.is_empty()
+                    items[items.len - 1] = items[items.len - 1] + " " + lineas[i].trim()
+                else
+                    break
+                i += 1
+            let tag = "ol" if ordenada else "ul"
+            var h: [str] = ["<$tag>"]
+            for it in items => h.push("<li>" + en_linea(it) + "</li>")
+            h.push("</$tag>")
+            out.push(h.join(""))
+            continue
+        if ln.trim() == "---"
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            out.push("<hr>")
+            i += 1
+            continue
+        if ln.trim().is_empty() or ln.trim_start().starts_with("<")
+            if not parrafo.is_empty()
+                out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+                parrafo.clear()
+            if not ln.trim().is_empty() => out.push(ln)
+            i += 1
+            continue
+        parrafo.push(ln.trim())
+        i += 1
+    if not parrafo.is_empty() => out.push("<p>" + en_linea(parrafo.join(" ")) + "</p>")
+    return out.join("\n")
+
+fn recortar_barras(s: str) -> str
+    var t = s.trim()
+    if t.starts_with("|") => t = t.slice(1, t.len)
+    if t.ends_with("|") => t = t.slice(0, t.len - 1)
+    return t
+
+fn titulo_de(md: str) -> str
+    let m = regex.compile(r"^#\s+(.*)$", "m").find(md)
+    return m.group(1) if m != nil else "Sin título"
+
+fn main()
+    raiz = path.cwd()
+    docs_dir = path.join(raiz, "docs")
+    let plantilla_p = path.join(raiz, "tools/docs_template.html")
+    if not fs.exists(plantilla_p)
+        eprint("ejecútalo desde la carpeta de Lich (no se encontró tools/docs_template.html)")
+        return
+    // capítulos: NN-nombre.md
+    var por_prefijo: Map<str, str> = {}
+    for f in fs.list(docs_dir)
+        if regex.test(r"^\d\d-.*\.md$", f) => por_prefijo[f.slice(0, 2)] = f
+    var orden_partes: [str] = []
+    var orden_archivos: [str] = []
+    for parte in PARTES
+        for pre in parte[1].split(" ")
+            if por_prefijo.has(pre)
+                orden_partes.push(parte[0])
+                orden_archivos.push(por_prefijo[pre])
+                por_prefijo.remove(pre)
+    var sueltos = por_prefijo.keys()
+    sueltos.sort()
+    for pre in sueltos               // capítulos nuevos sin clasificar: al final
+        orden_partes.push("Más")
+        orden_archivos.push(por_prefijo[pre])
+
+    var titulos: [str] = []
+    for f in orden_archivos => titulos.push(titulo_de(fs.read(path.join(docs_dir, f))))
+    var secciones: [str] = []
+    var nav: [str] = []
+    var ultima = ""
+    for n in 0..orden_archivos.len
+        let f = orden_archivos[n]
+        let parte = orden_partes[n]
+        let md = fs.read(path.join(docs_dir, f))
+        let id = "doc-" + f.slice(0, f.len - 3).lower()
+        let indice = Indice([], [])
+        let cuerpo = md_a_html(md, indice)
+        let titulo_html = en_linea(titulos[n])
+        let titulo_plano = regex.replace(r"<[^>]+>", titulo_html, "")
+        let ant = "<a class=\"pn prev\" href=\"#doc-" + orden_archivos[n - 1].slice(0, orden_archivos[n - 1].len - 3).lower() + "\">← " + titulos[n - 1] + "</a>" if n > 0 else "<span></span>"
+        let sig = "<a class=\"pn next\" href=\"#doc-" + orden_archivos[n + 1].slice(0, orden_archivos[n + 1].len - 3).lower() + "\">" + titulos[n + 1] + " →</a>" if n + 1 < orden_archivos.len else "<span></span>"
+        var sub: [str] = []
+        for k in 0..indice.ids.len => sub.push("<a class=\"sub\" href=\"#" + indice.ids[k] + "\">" + indice.titulos[k] + "</a>")
+        secciones.push("<section class=\"doc\" id=\"$id\" data-title=\"" + esc_attr(titulo_plano) + "\" data-part=\"" + esc_attr(parte) + "\">" +
+            "<div class=\"crumb\">" + esc(parte) + "</div><h1>" + titulo_html + "</h1>" + cuerpo +
+            "<nav class=\"prevnext\">" + ant + sig + "</nav></section>")
+        if parte != ultima
+            nav.push("<div class=\"part\">" + esc(parte) + "</div>")
+            ultima = parte
+        nav.push("<div class=\"navgroup\" data-doc=\"$id\"><a class=\"top\" href=\"#$id\">" + titulo_plano + "</a>" + sub.join("") + "</div>")
+
+    let version = fs.read(path.join(raiz, "VERSION")).trim()
+    let logo = imagen("../assets/brand/lich-mark-128.png")
+    let pagina = fs.read(plantilla_p).replace("%NAV%", nav.join("\n")).replace("%BODY%", secciones.join("\n"))
+        .replace("%VERSION%", version).replace("%LOGO%", logo).replace("%NCHAP%", orden_archivos.len.to_str())
+    let sitio = path.join(docs_dir, "site")
+    fs.mkdir(sitio)
+    fs.write(path.join(sitio, "index.html"), pagina)
+    fs.write(path.join(sitio, ".nojekyll"), "")
+    fs.copy(path.join(raiz, "assets/brand/lich-icon-256.png"), path.join(sitio, "lich.png"))
+    fs.write(path.join(sitio, "404.html"), fs.read(path.join(raiz, "tools/docs_404.html")))
+    print("  ✓ documentación generada: docs/site/index.html ($(pagina.len / 1024) KB, $(orden_archivos.len) capítulos)")

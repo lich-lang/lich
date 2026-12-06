@@ -1,0 +1,56 @@
+﻿// Juego con el framework de escenas (POO): esquiva los meteoritos.
+//   ← → para moverte, Espacio para reiniciar al perder.
+use scene
+use game
+use rand
+
+class Nave is scene.Entity
+    fn update(self, dt: f64)
+        var dir = 0.0
+        if game.key_down(game.KEY_LEFT) => dir -= 1
+        if game.key_down(game.KEY_RIGHT) => dir += 1
+        self.x = clamp(self.x + dir * 420 * dt, 0.0, game.width() - self.w)
+
+    fn draw(self)
+        let cx = self.center_x()
+        game.triangle(cx, self.y, self.x, self.y + self.h, self.x + self.w, self.y + self.h, game.CYAN)
+
+    fn on_hit(self, other: scene.Entity)
+        if other.tag == "roca"
+            let nivel = self.scene as Nivel
+            nivel.perder()
+
+class Roca is scene.Entity
+    fn update(self, dt: f64)
+        super.update(dt)
+        if self.y > game.height() => self.destroy()
+    fn draw(self) => game.circle(self.center_x(), self.center_y(), self.w / 2, game.ORANGE)
+
+class Nivel is scene.Scene
+    puntos: f64 = 0
+    reloj: f64 = 0
+    perdido: bool = false
+
+    fn start(self)
+        self.add(Nave(x: 450, y: 470, w: 40, h: 40, tag: "nave"))
+
+    fn perder(self) => self.perdido = true
+
+    fn update(self, dt: f64)
+        if self.perdido
+            if game.key_pressed(game.KEY_SPACE) => self.go(Nivel())
+            return
+        self.puntos += dt * 10
+        self.reloj -= dt
+        if self.reloj <= 0
+            self.reloj = 0.35
+            let r = rand.range(18, 46) as f64
+            self.add(Roca(x: rand.range(0, game.width() - 40) as f64, y: -50, w: r, h: r,
+                          vy: rand.range(160, 340) as f64, tag: "roca"))
+
+    fn draw_ui(self)
+        game.text("Puntos: {self.puntos:.0}", 16, 12, 22, game.WHITE)
+        if self.perdido
+            game.text_center("¡Has chocado! Espacio para reintentar", game.width() / 2, 260, 26, game.YELLOW)
+
+fn main() => scene.run(Nivel(), 960, 540, "Lich · Esquiva")

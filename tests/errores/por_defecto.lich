@@ -1,0 +1,5 @@
+# espera: necesita un valor por defecto
+fn f(a: i32 = 1, b: i32)
+    print(a)
+fn main()
+    f()

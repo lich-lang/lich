@@ -1,0 +1,384 @@
+# game — framework de juegos y aplicaciones gráficas 2D.
+#
+# Ventanas, teclado, ratón, dibujo, texto, imágenes y sonido, sin
+# dependencias externas (Win32 + OpenGL). Bucle típico:
+#
+#   use game
+#   fn main()
+#       game.open(800, 600, "Mi juego")
+#       while game.running()
+#           game.clear(game.BLACK)
+#           game.circle(400, 300, 50, game.RED)
+#           game.present()
+#       game.close()
+
+csource "lich_canvas.c"
+csource "lich_audio.c"
+link "opengl32"
+link "gdi32"
+link "winmm"
+link "user32"
+link "comdlg32"
+
+extern fn lich_cv_open(w: i64, h: i64, title: str) -> bool
+extern fn lich_cv_running() -> bool
+extern fn lich_cv_present()
+extern fn lich_cv_close()
+extern fn lich_cv_vsync(on: bool)
+extern fn lich_cv_title(t: str)
+extern fn lich_cv_clear(c: u32)
+extern fn lich_cv_rect(x: f64, y: f64, w: f64, h: f64, c: u32)
+extern fn lich_cv_rect_lines(x: f64, y: f64, w: f64, h: f64, th: f64, c: u32)
+extern fn lich_cv_round_rect(x: f64, y: f64, w: f64, h: f64, r: f64, c: u32)
+extern fn lich_cv_circle(x: f64, y: f64, r: f64, c: u32)
+extern fn lich_cv_circle_lines(x: f64, y: f64, r: f64, th: f64, c: u32)
+extern fn lich_cv_line(x1: f64, y1: f64, x2: f64, y2: f64, th: f64, c: u32)
+extern fn lich_cv_tri(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, c: u32)
+extern fn lich_cv_text(s: str, x: f64, y: f64, size: f64, c: u32)
+extern fn lich_cv_text_width(s: str, size: f64) -> f64
+extern fn lich_cv_texture_load(path: str) -> i64
+extern fn lich_cv_texture_pixels(w: i64, h: i64, px: *u32) -> i64
+extern fn lich_cv_texture_w(id: i64) -> i64
+extern fn lich_cv_texture_h(id: i64) -> i64
+extern fn lich_cv_image(id: i64, x: f64, y: f64, w: f64, h: f64, tint: u32)
+extern fn lich_cv_image_part(id: i64, sx: f64, sy: f64, sw: f64, sh: f64, x: f64, y: f64, w: f64, h: f64, tint: u32)
+extern fn lich_cv_key_down(k: i64) -> bool
+extern fn lich_cv_key_pressed(k: i64) -> bool
+extern fn lich_cv_key_released(k: i64) -> bool
+extern fn lich_cv_mouse_x() -> f64
+extern fn lich_cv_mouse_y() -> f64
+extern fn lich_cv_mouse_down(b: i64) -> bool
+extern fn lich_cv_mouse_pressed(b: i64) -> bool
+extern fn lich_cv_mouse_released(b: i64) -> bool
+extern fn lich_cv_wheel() -> f64
+extern fn lich_cv_char_count() -> i64
+extern fn lich_cv_char_at(i: i64) -> i64
+extern fn lich_cv_dt() -> f64
+extern fn lich_cv_time() -> f64
+extern fn lich_cv_fps() -> i64
+extern fn lich_cv_width() -> i64
+extern fn lich_cv_height() -> i64
+extern fn lich_cv_frame() -> i64
+extern fn lich_cv_play_wav(path: str)
+extern fn lich_cv_stop_sound()
+extern fn lich_cv_texture_filter(id: i64, smooth: bool)
+extern fn lich_cv_image_ex(id: i64, sx: f64, sy: f64, sw: f64, sh: f64, cx: f64, cy: f64, w: f64, h: f64, rot: f64, fx: bool, fy: bool, tint: u32)
+extern fn lich_cv_camera2d_begin(x: f64, y: f64, zoom: f64, rot: f64)
+extern fn lich_cv_camera2d_end()
+extern fn lich_cv_screen_to_world_x(sx: f64, sy: f64) -> f64
+extern fn lich_cv_screen_to_world_y(sx: f64, sy: f64) -> f64
+extern fn lich_cv_fullscreen(on: bool)
+extern fn lich_cv_is_fullscreen() -> bool
+extern fn lich_cv_show_cursor(on: bool)
+extern fn lich_cv_resize(w: i64, h: i64)
+extern fn lich_cv_pad_connected(i: i64) -> bool
+extern fn lich_cv_pad_down(i: i64, b: i64) -> bool
+extern fn lich_cv_pad_pressed(i: i64, b: i64) -> bool
+extern fn lich_cv_pad_axis(i: i64, a: i64) -> f64
+extern fn lich_cv_pad_vibrate(i: i64, l: f64, r: f64)
+extern fn lich_cv_open_file(title: str, filter: str, save: bool) -> str
+extern fn lich_cv_message(title: str, text: str, kind: i64) -> i64
+extern fn lich_cv_set_clipboard(s: str) -> bool
+extern fn lich_cv_get_clipboard() -> str
+extern fn lich_audio_load(path: str) -> i64
+extern fn lich_audio_play(snd: i64, vol: f64, pan: f64, pitch: f64, looped: bool) -> i64
+extern fn lich_audio_stop(v: i64)
+extern fn lich_audio_stop_all()
+extern fn lich_audio_set_volume(v: i64, vol: f64)
+extern fn lich_audio_playing(v: i64) -> bool
+extern fn lich_audio_master(v: f64)
+extern fn lich_audio_length(s: i64) -> f64
+extern fn lich_audio_tone(freq: f64, secs: f64, wave: i64, decay: f64) -> i64
+
+# ------------------------------------------------------------ colores
+## Colores en formato 0xRRGGBBAA.
+const WHITE: u32 = 0xFFFFFFFF
+const BLACK: u32 = 0x000000FF
+const GRAY: u32 = 0x8A8FA3FF
+const DARK: u32 = 0x1B1D2AFF
+const RED: u32 = 0xF2545BFF
+const GREEN: u32 = 0x3DDC97FF
+const BLUE: u32 = 0x4F8CFFFF
+const YELLOW: u32 = 0xFFD166FF
+const ORANGE: u32 = 0xFF9F43FF
+const PURPLE: u32 = 0xA06CF5FF
+const PINK: u32 = 0xFF7AC6FF
+const CYAN: u32 = 0x4CD7F0FF
+const TRANSPARENT: u32 = 0
+
+fn rgb(r: i64, g: i64, b: i64) -> u32 => ((r as u32 & 255) << 24) | ((g as u32 & 255) << 16) | ((b as u32 & 255) << 8) | 255
+fn rgba(r: i64, g: i64, b: i64, a: i64) -> u32 => ((r as u32 & 255) << 24) | ((g as u32 & 255) << 16) | ((b as u32 & 255) << 8) | (a as u32 & 255)
+## Cambia la opacidad de un color (0..1).
+fn fade(c: u32, alpha: f32) -> u32 => (c & 0xFFFFFF00) | ((clamp(alpha, 0.0, 1.0) * 255) as u32)
+## Mezcla dos colores (t = 0..1).
+fn mix(a: u32, b: u32, t: f32) -> u32
+    var out: u32 = 0
+    for i in 0..4
+        let sh = (i * 8) as u32
+        let ca = ((a >> sh) & 255) as f32
+        let cb = ((b >> sh) & 255) as f32
+        out = out | (((ca + (cb - ca) * t) as u32 & 255) << sh)
+    return out
+## Color a partir de tono (0..360), saturación y brillo (0..1).
+fn hsv(h: f32, s: f32, v: f32) -> u32
+    let hh = (h % 360) / 60
+    let i = hh as i64
+    let f = hh - i as f32
+    let p = v * (1 - s)
+    let q = v * (1 - s * f)
+    let t = v * (1 - s * (1 - f))
+    var r = v
+    var g = t
+    var b = p
+    match i
+        1 =>
+            r = q
+            g = v
+            b = p
+        2 =>
+            r = p
+            g = v
+            b = t
+        3 =>
+            r = p
+            g = q
+            b = v
+        4 =>
+            r = t
+            g = p
+            b = v
+        5 =>
+            r = v
+            g = p
+            b = q
+    return rgb((r * 255) as i64, (g * 255) as i64, (b * 255) as i64)
+
+# ------------------------------------------------------------ teclas
+const KEY_BACKSPACE = 8
+const KEY_TAB = 9
+const KEY_ENTER = 13
+const KEY_SHIFT = 16
+const KEY_CTRL = 17
+const KEY_ALT = 18
+const KEY_ESCAPE = 27
+const KEY_SPACE = 32
+const KEY_PAGE_UP = 33
+const KEY_PAGE_DOWN = 34
+const KEY_END = 35
+const KEY_HOME = 36
+const KEY_LEFT = 37
+const KEY_UP = 38
+const KEY_RIGHT = 39
+const KEY_DOWN = 40
+const KEY_DELETE = 46
+const KEY_0 = 48
+const KEY_1 = 49
+const KEY_2 = 50
+const KEY_3 = 51
+const KEY_A = 65
+const KEY_B = 66
+const KEY_C = 67
+const KEY_D = 68
+const KEY_E = 69
+const KEY_F = 70
+const KEY_G = 71
+const KEY_H = 72
+const KEY_I = 73
+const KEY_J = 74
+const KEY_K = 75
+const KEY_L = 76
+const KEY_M = 77
+const KEY_N = 78
+const KEY_O = 79
+const KEY_P = 80
+const KEY_Q = 81
+const KEY_R = 82
+const KEY_S = 83
+const KEY_T = 84
+const KEY_U = 85
+const KEY_V = 86
+const KEY_W = 87
+const KEY_X = 88
+const KEY_Y = 89
+const KEY_Z = 90
+const KEY_F1 = 112
+const KEY_F2 = 113
+const KEY_F3 = 114
+const KEY_F4 = 115
+const KEY_F5 = 116
+const KEY_F11 = 122
+const KEY_F12 = 123
+const MOUSE_LEFT = 0
+const MOUSE_RIGHT = 1
+const MOUSE_MIDDLE = 2
+
+# ------------------------------------------------------------ ventana y bucle
+## Abre la ventana del juego.
+fn open(w: i64, h: i64, title: str)
+    if not lich_cv_open(w, h, title) => panic("no se pudo abrir la ventana")
+## Procesa eventos y devuelve false cuando el usuario cierra la ventana.
+fn running() -> bool => lich_cv_running()
+## Muestra en pantalla lo dibujado en este fotograma.
+fn present() => lich_cv_present()
+fn close() => lich_cv_close()
+fn vsync(on: bool) => lich_cv_vsync(on)
+fn set_title(t: str) => lich_cv_title(t)
+fn width() -> i64 => lich_cv_width()
+fn height() -> i64 => lich_cv_height()
+## Segundos que tardó el último fotograma (úsalo para mover cosas a velocidad constante).
+fn dt() -> f32 => lich_cv_dt() as f32
+## Segundos desde que se abrió la ventana.
+fn time() -> f64 => lich_cv_time()
+fn fps() -> i64 => lich_cv_fps()
+fn frame() -> i64 => lich_cv_frame()
+
+# ------------------------------------------------------------ dibujo
+fn clear(c: u32) => lich_cv_clear(c)
+fn rect(x: f64, y: f64, w: f64, h: f64, c: u32) => lich_cv_rect(x, y, w, h, c)
+fn rect_lines(x: f64, y: f64, w: f64, h: f64, thick: f64, c: u32) => lich_cv_rect_lines(x, y, w, h, thick, c)
+fn round_rect(x: f64, y: f64, w: f64, h: f64, radius: f64, c: u32) => lich_cv_round_rect(x, y, w, h, radius, c)
+fn circle(x: f64, y: f64, r: f64, c: u32) => lich_cv_circle(x, y, r, c)
+fn circle_lines(x: f64, y: f64, r: f64, thick: f64, c: u32) => lich_cv_circle_lines(x, y, r, thick, c)
+fn line(x1: f64, y1: f64, x2: f64, y2: f64, thick: f64, c: u32) => lich_cv_line(x1, y1, x2, y2, thick, c)
+fn triangle(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, c: u32) => lich_cv_tri(x1, y1, x2, y2, x3, y3, c)
+fn text(s: str, x: f64, y: f64, size: f64, c: u32) => lich_cv_text(s, x, y, size, c)
+fn text_width(s: str, size: f64) -> f64 => lich_cv_text_width(s, size)
+## Texto centrado horizontalmente en x.
+fn text_center(s: str, x: f64, y: f64, size: f64, c: u32) => lich_cv_text(s, x - lich_cv_text_width(s, size) / 2, y, size, c)
+
+# ------------------------------------------------------------ imágenes
+struct Image
+    id: i64
+    w: i64
+    h: i64
+
+    fn draw(self, x: f64, y: f64) => lich_cv_image(self.id, x, y, self.w as f64, self.h as f64, WHITE)
+    fn draw_scaled(self, x: f64, y: f64, w: f64, h: f64, tint: u32) => lich_cv_image(self.id, x, y, w, h, tint)
+    ## Dibuja una parte (para hojas de sprites).
+    fn draw_part(self, sx: f64, sy: f64, sw: f64, sh: f64, x: f64, y: f64, w: f64, h: f64) => lich_cv_image_part(self.id, sx, sy, sw, sh, x, y, w, h, WHITE)
+    fn ok(self) -> bool => self.id > 0
+    ## Dibuja centrada en (x, y) con escala, rotación (grados) y espejo opcional.
+    fn draw_ex(self, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false, tint: u32 = WHITE)
+        lich_cv_image_ex(self.id, 0, 0, self.w as f64, self.h as f64, x, y, self.w as f64 * scale, self.h as f64 * scale,
+                        rotation, flip_x, false, tint)
+    ## Dibuja un cuadro de una hoja de sprites, centrado, con rotación y espejo.
+    fn draw_frame(self, sx: f64, sy: f64, sw: f64, sh: f64, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false)
+        lich_cv_image_ex(self.id, sx, sy, sw, sh, x, y, sw * scale, sh * scale, rotation, flip_x, false, WHITE)
+    ## true = suavizado (fotos), false = píxeles nítidos (pixel art, por defecto).
+    fn smooth(self, on: bool) => lich_cv_texture_filter(self.id, on)
+
+## Carga una imagen .png o .bmp.
+fn load_image(path: str) -> Image
+    let id = lich_cv_texture_load(path)
+    return Image(id, lich_cv_texture_w(id), lich_cv_texture_h(id))
+
+## Crea una imagen desde píxeles 0xRRGGBBAA (w*h elementos).
+fn image_from_pixels(w: i64, h: i64, px: [u32]) -> Image
+    if px.len < w * h => panic("image_from_pixels: faltan píxeles")
+    let id = lich_cv_texture_pixels(w, h, px.ptr)
+    return Image(id, w, h)
+
+# ------------------------------------------------------------ entrada
+fn key_down(k: i64) -> bool => lich_cv_key_down(k)
+fn key_pressed(k: i64) -> bool => lich_cv_key_pressed(k)
+fn key_released(k: i64) -> bool => lich_cv_key_released(k)
+fn mouse_x() -> f32 => lich_cv_mouse_x() as f32
+fn mouse_y() -> f32 => lich_cv_mouse_y() as f32
+fn mouse_down(b: i64) -> bool => lich_cv_mouse_down(b)
+fn mouse_pressed(b: i64) -> bool => lich_cv_mouse_pressed(b)
+fn mouse_released(b: i64) -> bool => lich_cv_mouse_released(b)
+fn wheel() -> f32 => lich_cv_wheel() as f32
+## Caracteres escritos en este fotograma (para cajas de texto).
+fn typed() -> str
+    var s = ""
+    for i in 0..lich_cv_char_count()
+        s += chr(lich_cv_char_at(i))
+    return s
+
+# ------------------------------------------------------------ cámara 2D
+## Todo lo dibujado entre camera_begin y camera_end se ve desde la cámara
+## centrada en (x, y) con zoom y rotación (grados). La interfaz va fuera.
+fn camera_begin(x: f64, y: f64, zoom: f64 = 1, rotation: f64 = 0) => lich_cv_camera2d_begin(x, y, zoom, rotation)
+fn camera_end() => lich_cv_camera2d_end()
+## Convierte coordenadas de pantalla (p. ej. el ratón) a coordenadas del mundo de la última cámara.
+fn world_x(sx: f64, sy: f64) -> f32 => lich_cv_screen_to_world_x(sx, sy) as f32
+fn world_y(sx: f64, sy: f64) -> f32 => lich_cv_screen_to_world_y(sx, sy) as f32
+
+# ------------------------------------------------------------ ventana
+fn fullscreen(on: bool) => lich_cv_fullscreen(on)
+fn is_fullscreen() -> bool => lich_cv_is_fullscreen()
+fn toggle_fullscreen() => lich_cv_fullscreen(not lich_cv_is_fullscreen())
+fn show_cursor(on: bool) => lich_cv_show_cursor(on)
+fn resize(w: i64, h: i64) => lich_cv_resize(w, h)
+
+# ------------------------------------------------------------ mandos (Xbox / XInput)
+const PAD_UP = 0x0001
+const PAD_DOWN = 0x0002
+const PAD_LEFT = 0x0004
+const PAD_RIGHT = 0x0008
+const PAD_START = 0x0010
+const PAD_BACK = 0x0020
+const PAD_LSTICK = 0x0040
+const PAD_RSTICK = 0x0080
+const PAD_LB = 0x0100
+const PAD_RB = 0x0200
+const PAD_A = 0x1000
+const PAD_B = 0x2000
+const PAD_X = 0x4000
+const PAD_Y = 0x8000
+const AXIS_LX = 0
+const AXIS_LY = 1
+const AXIS_RX = 2
+const AXIS_RY = 3
+const AXIS_LT = 4
+const AXIS_RT = 5
+
+## ¿Está conectado el mando número `i` (0..3)?
+fn pad_connected(i: i64) -> bool => lich_cv_pad_connected(i)
+fn pad_down(i: i64, button: i64) -> bool => lich_cv_pad_down(i, button)
+fn pad_pressed(i: i64, button: i64) -> bool => lich_cv_pad_pressed(i, button)
+## Eje de -1 a 1 (sticks, Y hacia arriba positivo) o 0 a 1 (gatillos), con zona muerta.
+fn pad_axis(i: i64, axis: i64) -> f32 => lich_cv_pad_axis(i, axis) as f32
+## Vibración (0..1 por motor). Llama con 0, 0 para parar.
+fn pad_vibrate(i: i64, left: f64, right: f64) => lich_cv_pad_vibrate(i, left, right)
+
+# ------------------------------------------------------------ sonido (mezclador)
+## Un sonido cargado en memoria (WAV) o generado.
+struct Sound
+    id: i64
+
+    ## Reproduce el sonido y devuelve su "voz" (para pararlo o cambiar su volumen).
+    fn play(self, volume: f64 = 1, pan: f64 = 0, pitch: f64 = 1) -> Voice => Voice(lich_audio_play(self.id, volume, pan, pitch, false))
+    ## Reproduce en bucle (música, ambiente).
+    fn play_loop(self, volume: f64 = 1) -> Voice => Voice(lich_audio_play(self.id, volume, 0, 1, true))
+    fn ok(self) -> bool => self.id > 0
+    fn length(self) -> f64 => lich_audio_length(self.id)
+
+struct Voice
+    id: i64
+
+    fn stop(self) => lich_audio_stop(self.id)
+    fn volume(self, v: f64) => lich_audio_set_volume(self.id, v)
+    fn playing(self) -> bool => lich_audio_playing(self.id)
+
+## Carga un archivo .wav (8/16/24 bits, mono o estéreo).
+fn load_sound(path: str) -> Sound => Sound(lich_audio_load(path))
+## Genera un efecto: wave 0 seno, 1 cuadrada (retro), 2 sierra, 3 ruido (explosiones).
+fn tone(freq: f64, seconds: f64, wave: i64 = 1, decay: f64 = 6) -> Sound => Sound(lich_audio_tone(freq, seconds, wave, decay))
+## Volumen general (0..1).
+fn master_volume(v: f64) => lich_audio_master(v)
+fn stop_all_sounds() => lich_audio_stop_all()
+## Reproduce un archivo .wav directamente (lo carga la primera vez).
+fn play_sound(path: str) => lich_cv_play_wav(path)
+fn stop_sound() => lich_cv_stop_sound()
+
+# ------------------------------------------------------------ diálogos y portapapeles
+## Diálogo "Abrir archivo". filter: "Imágenes|*.png;*.bmp|Todos|*.*". Devuelve "" si se cancela.
+fn open_file_dialog(title: str = "Abrir", filter: str = "") -> str => lich_cv_open_file(title, filter, false)
+fn save_file_dialog(title: str = "Guardar", filter: str = "") -> str => lich_cv_open_file(title, filter, true)
+## Mensaje emergente. kind: 0 info, 2 aviso, 3 error.
+fn message(title: str, text: str, kind: i64 = 0) => lich_cv_message(title, text, kind)
+## Pregunta sí/no.
+fn ask_yes_no(title: str, text: str) -> bool => lich_cv_message(title, text, 1) == 1
+fn set_clipboard(s: str) => lich_cv_set_clipboard(s)
+fn get_clipboard() -> str => lich_cv_get_clipboard()

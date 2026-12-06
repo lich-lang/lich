@@ -1,0 +1,72 @@
+// Prueba de: ?. y ??, contratos, propiedades, clases abstractas y JSON automático.
+
+class Arma
+    nombre: str
+    danio: int
+
+class Jugador
+    nombre: str
+    vida: int = 100
+    arma: Arma = nil
+    fn atacar(self) -> int => self.arma?.danio          // 0 si no tiene arma
+
+class Forma
+    fn area(self) -> f64                      // abstracto: sin cuerpo
+    prop descripcion -> str => "forma de área {self.area():.1}"
+
+class Rect is Forma
+    w, h: f64
+    fn area(self) -> f64 => self.w * self.h
+    prop es_cuadrado -> bool => self.w == self.h
+
+struct Punto
+    x, y: f64
+    prop distancia -> f64 => (self.x * self.x + self.y * self.y).sqrt()
+
+enum Rol
+    Admin
+    Invitado
+
+struct Usuario
+    nombre: str
+    edad: int
+    rol: Rol = Rol.Invitado
+    etiquetas: List<str>
+    puntos: Map<str, int>
+
+fn dividir(a: int, b: int) -> int
+    requires b != 0, "el divisor no puede ser cero"
+    ensures result * b <= a
+    return a / b
+
+fn main()
+    // ?. y ??
+    let sin_arma = Jugador("Ana")
+    let con_arma = Jugador("Luis", arma: Arma("Espada", 7))
+    print(sin_arma.arma?.nombre ?? "manos", con_arma.arma?.nombre ?? "manos")
+    print(sin_arma.arma?.danio, con_arma.arma?.danio)
+    var nadie: Jugador = nil
+    print(nadie?.nombre ?? "(nadie)", (nadie ?? sin_arma).nombre)
+
+    // propiedades y clases abstractas
+    let r = Rect(3, 3)
+    print(r.area(), r.es_cuadrado, r.descripcion)
+    let p = Punto(3, 4)
+    print(p.distancia)
+
+    // contratos
+    print(dividir(10, 3))
+
+    // JSON automático
+    var u = Usuario("Ana", 31, Rol.Admin)
+    u.etiquetas.push("vip")
+    u.etiquetas.push("dice \"hola\"")
+    u.puntos["oro"] = 3
+    let texto = to_json(u)
+    print(texto)
+    let u2 = from_json(Usuario, texto)
+    print(u2.nombre, u2.edad, u2.rol, u2.etiquetas, u2.puntos["oro"])
+    let j = from_json(Jugador, "{\"nombre\": \"Eva\", \"arma\": {\"nombre\": \"Arco\", \"danio\": 4}}")
+    print(j.nombre, j.vida, j.arma?.nombre, to_json(list(1.5, 2.0)))
+    let lista = from_json(List<int>, "[1, 2, 3]")
+    print(lista)

@@ -1,0 +1,512 @@
+## lexer — analizador léxico de Lich escrito en Lich (etapa 1 del autoalojamiento).
+##
+## Convierte el código fuente en tokens, exactamente igual que compiler/lichc/lexer.py.
+## tools/selfhost.lich comprueba que ambos producen lo mismo para todos los .lich del
+## repositorio. Las siguientes etapas (parser, comprobador de tipos, generador de C)
+## seguirán el mismo camino: reescribir, comparar con la versión en Python, sustituir.
+
+use fs
+
+const KEYWORDS = list("fn", "let", "var", "const", "struct", "enum", "if", "elif", "else", "while",
+                      "for", "in", "loop", "break", "continue", "return", "match", "use", "from",
+                      "as", "and", "or", "not", "true", "false", "nil", "defer", "new", "sizeof")
+
+const OPERATORS = list("..=", "**=", "<<=", ">>=", "...", "|>", "??", "?.",
+                       "..", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=",
+                       "&=", "|=", "^=", "<<", ">>", "**",
+                       "+", "-", "*", "/", "%", "=", "<", ">", "(", ")", "[", "]", "\{", "\}",
+                       ",", ".", ":", ";", "&", "|", "^", "~", "?", "@", "!")
+
+## Un token: tipo (name kw int float str op newline indent dedent eof), valor, línea y columna.
+struct Token
+    kind: str
+    value: str
+    line: int
+    col: int
+    fn to_str(self) -> str => "$(self.line):$(self.col) $(self.kind) $(self.value)"
+
+## ¿En j empieza «.nombre(»? (una línea que continúa una cadena de métodos)
+fn chain_at(src: str, j: int) -> bool
+    if j + 1 >= src.len or src[j] != '.' or not is_word_start(src[j + 1] as int) => return false
+    var k = j + 1
+    while k < src.len and is_word(src[k] as int) => k += 1
+    return k < src.len and src[k] == '('
+
+class Lexer
+    src: str
+    file: str
+    i: int = 0
+    line: int = 1
+    col: int = 1
+    toks: List<Token>
+    error: str = ""
+
+    fn peek(self, o: int = 0) -> int
+        let j = self.i + o
+        return self.src[j] as int if j < self.src.len else 0
+
+    fn adv(self, n: int = 1)
+        repeat n
+            if self.i < self.src.len
+                if self.src[self.i] == '\n'
+                    self.line += 1
+                    self.col = 1
+                elif (self.src[self.i] & 0xC0) != 0x80
+                    self.col += 1
+                self.i += 1
+
+    fn emit(self, kind: str, value: str, line: int, col: int) => self.toks.push(Token(kind, value, line, col))
+
+    fn fail(self, msg: str)
+        if self.error == "" => self.error = "$(self.file):$(self.line):$(self.col): $msg"
+
+    fn starts(self, s: str) -> bool => self.i + s.len <= self.src.len and self.src[self.i..self.i + s.len] == s
+
+    fn tokenize(self) -> List<Token>
+        var indents: List<int> = list(0)
+        var depth = 0
+        var at_start = true
+        while self.i < self.src.len and self.error == ""
+            if at_start and depth == 0
+                var width = 0
+                var j = self.i
+                while j < self.src.len and (self.src[j] == ' ' or self.src[j] == '\t')
+                    width += 4 if self.src[j] == '\t' else 1
+                    j += 1
+                let resto_vacio = j >= self.src.len or self.src[j] == '\n' or self.src[j] == '#' or
+                                  (j + 1 < self.src.len and self.src[j] == '/' and self.src[j + 1] == '/')
+                if resto_vacio
+                    while self.i < self.src.len and self.src[self.i] != '\n' => self.adv()
+                    self.adv()
+                    continue
+                if self.toks.len > 0 and self.toks.last().kind == "newline" and chain_at(self.src, j)
+                    self.toks.pop()     // cadena de métodos que sigue en esta línea: .metodo(
+                    self.adv(j - self.i)
+                    at_start = false
+                    continue
+                self.adv(j - self.i)
+                if width > indents.last()
+                    indents.push(width)
+                    self.emit("indent", "$width", self.line, 1)
+                else
+                    while width < indents.last()
+                        indents.pop()
+                        self.emit("dedent", "$width", self.line, 1)
+                    if width != indents.last() => self.fail("indentación inconsistente")
+                at_start = false
+                continue
+            let ch = self.peek()
+            if ch == '\n' and depth == 0 and self.toks.len > 0 and continues(self.toks.last())
+                self.adv()          // la línea termina en un operador: sigue en la siguiente
+                continue
+            if ch == '\n'
+                if depth == 0 and self.toks.len > 0 and self.toks.last().kind not in list("newline", "indent", "dedent")
+                    self.emit("newline", "", self.line, self.col)
+                self.adv()
+                at_start = depth == 0
+                continue
+            if ch == ' ' or ch == '\t'
+                self.adv()
+                continue
+            if ch == '#' or (ch == '/' and self.peek(1) == '/')
+                while self.i < self.src.len and self.src[self.i] != '\n' => self.adv()
+                continue
+            if ch == '\\' and self.peek(1) == '\n'
+                self.adv(2)
+                continue
+            let line = self.line
+            let col = self.col
+            if ch >= '0' and ch <= '9'
+                self.number(line, col)
+                continue
+            if ch == 'r' and self.peek(1) == '"'
+                self.adv()
+                self.string(line, col, true)
+                continue
+            if is_word_start(ch)
+                var j = self.i
+                while j < self.src.len and is_word(self.src[j] as int) => j += 1
+                let word = self.src[self.i..j]
+                self.adv(j - self.i)
+                self.emit("kw" if word in KEYWORDS else "name", word, line, col)
+                continue
+            if ch == '"'
+                self.string(line, col, false)
+                continue
+            if ch == '\''
+                self.char(line, col)
+                continue
+            var hecho = false
+            for op in OPERATORS
+                if self.starts(op)
+                    self.adv(op.len)
+                    if op in list("(", "[", "\{") => depth += 1
+                    elif op in list(")", "]", "\}") => depth = max(0, depth - 1)
+                    self.emit("op", op, line, col)
+                    hecho = true
+                    break
+            if not hecho => self.fail("carácter inesperado")
+        if self.toks.len > 0 and self.toks.last().kind not in list("newline", "indent", "dedent")
+            self.emit("newline", "", self.line, self.col)
+        while indents.len > 1
+            indents.pop()
+            self.emit("dedent", "0", self.line, 1)
+        self.emit("eof", "", self.line, self.col)
+        return self.toks
+
+    fn number(self, line: int, col: int)
+        var j = self.i
+        if self.starts("0x") or self.starts("0X") or self.starts("0b") or self.starts("0B") or self.starts("0o") or self.starts("0O")
+            let base_c = self.src[self.i + 1] | 32
+            let base = 16 if base_c == 'x' else (2 if base_c == 'b' else 8)
+            j += 2
+            var v = 0
+            while j < self.src.len
+                let c = self.src[j] as int
+                if c == '_'
+                    j += 1
+                    continue
+                let d = digit_value(c)
+                if d < 0 or d >= base => break
+                v = v * base + d
+                j += 1
+            self.adv(j - self.i)
+            self.emit("int", "$v", line, col)
+            return
+        while j < self.src.len and (is_digit(self.src[j] as int) or self.src[j] == '_') => j += 1
+        var es_decimal = false
+        if j + 1 < self.src.len and self.src[j] == '.' and is_digit(self.src[j + 1] as int)
+            es_decimal = true
+            j += 1
+            while j < self.src.len and (is_digit(self.src[j] as int) or self.src[j] == '_') => j += 1
+        if j < self.src.len and (self.src[j] == 'e' or self.src[j] == 'E')
+            var k = j + 1
+            if k < self.src.len and (self.src[k] == '+' or self.src[k] == '-') => k += 1
+            if k < self.src.len and is_digit(self.src[k] as int)
+                es_decimal = true
+                j = k
+                while j < self.src.len and is_digit(self.src[j] as int) => j += 1
+        let texto = self.src[self.i..j].replace("_", "")
+        // unidades (de la más larga a la más corta, igual que el compilador)
+        var unidad = ""
+        for u in list("min", "deg", "rad", "ms", "kb", "mb", "gb", "s", "h", "%")
+            if j + u.len <= self.src.len and self.src[j..j + u.len] == u
+                let despues = self.src[j + u.len] as int if j + u.len < self.src.len else 0
+                if u == "%"
+                    if despues != 0 and (is_word(despues) or despues == '(' or despues == '"' or despues == '\'') => continue
+                elif despues != 0 and is_word(despues) => continue
+                unidad = u
+                break
+        if unidad != "" => j += unidad.len
+        self.adv(j - self.i)
+        let v = texto.to_float()
+        if unidad != ""
+            let factor = unit_factor(unidad)
+            if unidad in list("kb", "mb", "gb")
+                self.emit("int", "$((v * factor) as int)", line, col)
+            else
+                self.emit("float", "{v * factor:.9}", line, col)
+            return
+        if es_decimal => self.emit("float", "{v:.9}", line, col)
+        else => self.emit("int", texto, line, col)
+
+    fn escape(self) -> str
+        self.adv()
+        let e = self.peek()
+        let simples = map("n" => "\n", "t" => "\t", "r" => "\r", "0" => chr(0), "\\" => "\\", "\"" => "\"", "'" => "'",
+                          "\{" => "\{", "\}" => "\}", "e" => chr(27), "a" => chr(7), "b" => chr(8), "$" => "$")
+        let ks = chr(e)
+        if simples.has(ks)
+            self.adv()
+            return simples[ks]
+        if e == 'x'
+            let h = self.src[self.i + 1..self.i + 3]
+            self.adv(3)
+            return chr(hex(h))
+        if e == 'u' and self.peek(1) == '{'
+            var end = self.i
+            while end < self.src.len and self.src[end] != '}' => end += 1
+            let h = self.src[self.i + 2..end]
+            self.adv(end - self.i + 1)
+            return chr(hex(h))
+        self.fail("secuencia de escape desconocida")
+        return ""
+
+    fn char(self, line: int, col: int)
+        self.adv()
+        var v = 0
+        if self.peek() == '\\'
+            let e = self.escape()
+            v = e[0] as int
+        else
+            v = self.peek()
+            self.adv()
+        if self.peek() != '\'' => self.fail("literal de carácter sin cerrar")
+        self.adv()
+        self.emit("int", "$v", line, col)
+
+    // Las partes de un texto se escriben en forma canónica:  texto literal y «interpolación»
+    fn string(self, line: int, col: int, raw: bool)
+        let triple = self.starts("\"\"\"")
+        self.adv(3 if triple else 1)
+        var partes: List<str> = list()
+        var buf = ""
+        var abiertas = 0
+        loop
+            if self.i >= self.src.len
+                self.fail("texto sin cerrar")
+                return
+            let ch = self.peek()
+            if triple and self.starts("\"\"\"")
+                self.adv(3)
+                break
+            if not triple and ch == '"'
+                self.adv()
+                break
+            if not triple and ch == '\n'
+                self.fail("texto sin cerrar antes del fin de línea")
+                return
+            if ch == '\\' and not raw
+                buf += self.escape()
+                continue
+            if ch == '{' and not raw
+                if self.peek(1) == '{'
+                    buf += "{"
+                    self.adv(2)
+                    abiertas += 1
+                    continue
+                let nx = self.peek(1)
+                if not (is_word(nx) or nx == '(' or nx == '[' or nx == '-' or nx == '\'' or nx == '.' or nx == '!' or nx == '"') or (nx == '"' and not self.interp_closes())
+                    buf += "{"
+                    self.adv()
+                    continue
+                if buf != ""
+                    partes.push("T" + buf)
+                    buf = ""
+                partes.push(self.interp())
+                continue
+            if ch == '$' and not raw
+                let nx = self.peek(1)
+                if is_word_start(nx) or nx == '('
+                    if buf != ""
+                        partes.push("T" + buf)
+                        buf = ""
+                    partes.push(self.dollar())
+                    continue
+            if ch == '}' and not raw and self.peek(1) == '}' and abiertas > 0
+                buf += "}"
+                self.adv(2)
+                abiertas -= 1
+                continue
+            buf += self.src[self.i..self.i + 1]
+            self.adv()
+        if buf != "" => partes.push("T" + buf)
+        if triple => partes = dedent(partes)
+        var out = ""
+        for p in partes
+            out += canon(p)
+        self.emit("str", out, line, col)
+
+    // ¿la interpolación que empieza en '{' se cierra con '}' en esta línea? ("{" a secas no)
+    fn interp_closes(self) -> bool
+        var j = self.i + 1
+        var prof = 0
+        while j < self.src.len and self.src[j] != '\n'
+            let c = self.src[j]
+            if c == '"'
+                j += 1
+                while j < self.src.len and self.src[j] != '"' and self.src[j] != '\n'
+                    j += 2 if self.src[j] == '\\' else 1
+                if j >= self.src.len or self.src[j] == '\n' => return false
+            elif c == '(' or c == '[' or c == '{'
+                prof += 1
+            elif c == ')' or c == ']' or c == '}'
+                if prof == 0 => return c == '}'
+                prof -= 1
+            j += 1
+        return false
+
+    fn dollar(self) -> str
+        self.adv()
+        if self.peek() == '('
+            self.adv()
+            let inicio = self.i
+            var prof = 0
+            loop
+                if self.i >= self.src.len or self.peek() == '\n'
+                    self.fail("interpolación '\$(' sin cerrar")
+                    return "I"
+                let c = self.peek()
+                if c == '(' => prof += 1
+                elif c == ')'
+                    if prof == 0 => break
+                    prof -= 1
+                elif c == '"'
+                    self.adv()
+                    while self.i < self.src.len and self.peek() != '"'
+                        if self.peek() == '\\' => self.adv()
+                        self.adv()
+                self.adv()
+            let s = self.src[inicio..self.i]
+            self.adv()
+            return "I" + s
+        let inicio = self.i
+        loop
+            while self.i < self.src.len and is_word(self.peek()) => self.adv()
+            let nx = self.peek(1)
+            if self.peek() == '.' and (is_alpha(nx) or nx == '_')
+                self.adv()
+                continue
+            break
+        let s = self.src[inicio..self.i]
+        return ("D" if s.contains(".") else "I") + s
+
+    fn interp(self) -> str
+        self.adv()
+        let inicio = self.i
+        var prof = 0
+        var spec_en = -1
+        var escapadas = false
+        loop
+            if self.i >= self.src.len or self.peek() == '\n'
+                self.fail("interpolación '{{' sin cerrar")
+                return "I"
+            let c = self.peek()
+            if c == '\\' and self.peek(1) == '"'
+                escapadas = true
+                self.adv(2)
+                while self.i < self.src.len and not (self.peek() == '\\' and self.peek(1) == '"')
+                    if self.peek() == '\n' => break
+                    self.adv()
+                self.adv(2)
+                continue
+            if c == '(' or c == '[' or c == '{' => prof += 1
+            elif c == ')' or c == ']' or c == '}'
+                if prof == 0 and c == '}' => break
+                prof -= 1
+            elif c == '"'
+                self.adv()
+                while self.i < self.src.len and self.peek() != '"'
+                    if self.peek() == '\\' => self.adv()
+                    self.adv()
+            elif c == ':' and prof == 0 and spec_en < 0
+                spec_en = self.i
+            self.adv()
+        let fin = self.i
+        self.adv()
+        var src = self.src[inicio..fin]
+        var spec = ""
+        if spec_en >= 0
+            src = self.src[inicio..spec_en]
+            spec = self.src[spec_en + 1..fin].trim()
+        if escapadas => src = src.replace("\\\"", "\"")
+        if src.trim() == "" => self.fail("interpolación vacía")
+        return "I" + src + ("|" + spec if spec != "" else "")
+
+// ----------------------------------------------------------------- utilidades
+const CONTINUES = list("+", "-", "*", "/", "%", "**", "==", "!=", "<=", ">=", "&", "|", "^",
+                       "=", "+=", "-=", "*=", "/=", "%=", "??", "|>", ",")
+
+fn continues(t: Token) -> bool
+    if t.kind == "op" => return t.value in CONTINUES
+    return t.kind == "kw" and t.value in list("and", "or", "in")
+
+fn is_digit(c: int) -> bool => c >= '0' and c <= '9'
+fn is_alpha(c: int) -> bool => (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
+fn is_word_start(c: int) -> bool => is_alpha(c) or c == '_' or c >= 128
+fn is_word(c: int) -> bool => is_word_start(c) or is_digit(c)
+fn digit_value(c: int) -> int
+    if is_digit(c) => return c - '0'
+    let l = c | 32
+    if l >= 'a' and l <= 'f' => return l - 'a' + 10
+    return -1
+
+fn unit_factor(u: str) -> f64
+    match u
+        "ms" => return 0.001
+        "min" => return 60.0
+        "h" => return 3600.0
+        "deg" => return 3.141592653589793 / 180.0
+        "%" => return 0.01
+        "kb" => return 1024.0
+        "mb" => return 1048576.0
+        "gb" => return 1073741824.0
+        _ => return 1.0
+
+fn hex(h: str) -> int
+    var v = 0
+    for i in 0..h.len
+        let d = digit_value(h[i] as int)
+        if d >= 0 => v = v * 16 + d
+    return v
+
+// texto canónico para comparar con el lexer de Python
+fn canon(p: str) -> str
+    let kind = p[0..1]
+    let v = p[1..]
+    if kind == "D" => return "«$" + v + "»"
+    if kind == "I" => return "«" + v + "»"
+    var out = ""
+    for i in 0..v.len
+        let c = v[i] as int
+        if c == '\\' => out += "\\\\"
+        elif c == '\n' => out += "\\n"
+        elif c == '\t' => out += "\\t"
+        elif c == '\r' => out += "\\r"
+        elif c < 32 => out += "\\x{c:02x}"
+        else => out += v[i..i + 1]
+    return out
+
+// quita la indentación común de un texto con triple comilla
+fn dedent(partes: List<str>) -> List<str>
+    var ps = partes.clone()
+    if ps.len > 0 and ps[0].starts_with("T\n") => ps[0] = "T" + ps[0][2..]
+    var solo_texto = ""
+    for p in ps
+        solo_texto += p[1..] if p.starts_with("T") else "X"
+    var corte = -1
+    for l in solo_texto.split("\n")
+        if l.trim() != ""
+            let w = l.len - l.trim_start().len
+            if corte < 0 or w < corte => corte = w
+    if corte < 0 => corte = 0
+    if ps.len > 0 and ps.last().starts_with("T")
+        let ultimo = ps.last()[1..]
+        let k = ultimo.last_find("\n")
+        if k >= 0 and ultimo[k + 1..].trim() == "" => ps[ps.len - 1] = "T" + ultimo[..k + 1]
+    if corte == 0
+        var r: List<str> = list()
+        for p in ps
+            if p != "T" => r.push(p)
+        return r
+    var out: List<str> = list()
+    var inicio_linea = true
+    for p in ps
+        if p.starts_with("T")
+            let segs = p[1..].split("\n")
+            var res: List<str> = list()
+            for idx in 0..segs.len
+                var s = segs[idx]
+                if idx > 0 => inicio_linea = true
+                if inicio_linea and s != ""
+                    var n = 0
+                    while n < corte and n < s.len and s[n] == ' ' => n += 1
+                    s = s[n..]
+                if s != "" => inicio_linea = false
+                res.push(s)
+            out.push("T" + res.join("\n"))
+        else
+            out.push(p)
+            inicio_linea = false
+    var r: List<str> = list()
+    for p in out
+        if p != "T" => r.push(p)
+    return r
+
+## Tokens de un archivo, o una lista vacía y el error en `lexer.error`.
+fn tokenize_file(path: str) -> Lexer
+    var src = fs.read(path).replace("\r\n", "\n").replace("\r", "\n")
+    if src.starts_with("\u{FEFF}") => src = src[3..]
+    var lx = Lexer(src, path)
+    lx.tokenize()
+    return lx

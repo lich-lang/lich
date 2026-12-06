@@ -1,0 +1,134 @@
+## stats — estadística para listas de números: media, mediana, desviación, percentiles,
+## correlación y regresión lineal.
+##
+##     use stats
+##     let notas = list(7.5, 9.0, 6.0, 8.5)
+##     print(stats.mean(notas), stats.median(notas), stats.stdev(notas))
+
+## Suma de todos los valores.
+fn sum(xs: [f64]) -> f64
+    var s = 0.0
+    for x in xs
+        s += x
+    return s
+
+## Media aritmética (0 si la lista está vacía).
+fn mean(xs: [f64]) -> f64 => sum(xs) / xs.len if xs.len > 0 else 0.0
+
+## Valor más pequeño.
+fn min(xs: [f64]) -> f64
+    assert(xs.len > 0, "stats.min de una lista vacía")
+    var m = xs[0]
+    for x in xs
+        if x < m => m = x
+    return m
+
+## Valor más grande.
+fn max(xs: [f64]) -> f64
+    assert(xs.len > 0, "stats.max de una lista vacía")
+    var m = xs[0]
+    for x in xs
+        if x > m => m = x
+    return m
+
+## Copia ordenada de menor a mayor.
+fn sorted(xs: [f64]) -> [f64]
+    var c = xs.clone()
+    c.sort()
+    return c
+
+## Percentil p (0..100) con interpolación lineal.
+fn percentile(xs: [f64], p: f64) -> f64
+    if xs.len == 0 => return 0.0
+    let s = sorted(xs)
+    let pos = clamp(p, 0.0, 100.0) / 100.0 * (s.len - 1)
+    let lo = pos as i64
+    let hi = lo + 1 if lo + 1 < s.len else s.len - 1
+    let frac = pos - lo
+    return s[lo] + (s[hi] - s[lo]) * frac
+
+## Mediana (percentil 50).
+fn median(xs: [f64]) -> f64 => percentile(xs, 50.0)
+
+## Varianza muestral (n - 1).
+fn variance(xs: [f64]) -> f64
+    if xs.len < 2 => return 0.0
+    let m = mean(xs)
+    var s = 0.0
+    for x in xs
+        s += (x - m) * (x - m)
+    return s / (xs.len - 1)
+
+## Desviación típica muestral.
+fn stdev(xs: [f64]) -> f64 => variance(xs).sqrt()
+
+## Valor que más se repite.
+fn mode(xs: [f64]) -> f64
+    var cuenta: {i64: i64} = {}
+    var mejor = 0.0
+    var veces = 0
+    for x in xs
+        let k = (x * 1000000.0).round() as i64
+        let n = cuenta.get(k, 0) + 1
+        cuenta[k] = n
+        if n > veces
+            veces = n
+            mejor = x
+    cuenta.free()
+    return mejor
+
+## Correlación de Pearson entre dos series (-1 .. 1).
+fn correlation(xs: [f64], ys: [f64]) -> f64
+    assert(xs.len == ys.len, "las dos series deben tener la misma longitud")
+    let mx = mean(xs)
+    let my = mean(ys)
+    var sxy = 0.0
+    var sxx = 0.0
+    var syy = 0.0
+    for i in 0..xs.len
+        let dx = xs[i] - mx
+        let dy = ys[i] - my
+        sxy += dx * dy
+        sxx += dx * dx
+        syy += dy * dy
+    if sxx == 0.0 or syy == 0.0 => return 0.0
+    return sxy / (sxx * syy).sqrt()
+
+## Recta de regresión y = pendiente * x + corte.
+struct Line
+    slope: f64
+    intercept: f64
+    fn at(self, x: f64) -> f64 => self.slope * x + self.intercept
+
+## Regresión lineal por mínimos cuadrados.
+fn linear_fit(xs: [f64], ys: [f64]) -> Line
+    let mx = mean(xs)
+    let my = mean(ys)
+    var num = 0.0
+    var den = 0.0
+    for i in 0..xs.len
+        num += (xs[i] - mx) * (ys[i] - my)
+        den += (xs[i] - mx) * (xs[i] - mx)
+    let slope = num / den if den != 0.0 else 0.0
+    return Line(slope, my - slope * mx)
+
+## Normaliza al rango 0..1.
+fn normalize(xs: [f64]) -> [f64]
+    var out: [f64] = []
+    if xs.len == 0 => return out
+    let lo = min(xs)
+    let hi = max(xs)
+    for x in xs
+        out.push((x - lo) / (hi - lo) if hi > lo else 0.0)
+    return out
+
+test "estadística básica"
+    let xs = list(2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0)
+    assert_eq(mean(xs), 5.0)
+    assert_eq(median(xs), 4.5)
+    assert_eq(mode(xs), 4.0)
+    assert((stdev(xs) - 2.138).abs() < 0.001)
+    let r = linear_fit(list(1.0, 2.0, 3.0), list(2.0, 4.0, 6.0))
+    assert_eq(r.slope, 2.0)
+    assert_eq(r.at(10.0), 20.0)
+    assert((correlation(list(1.0, 2.0, 3.0), list(3.0, 2.0, 1.0)) + 1.0).abs() < 0.0001)

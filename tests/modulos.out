@@ -1,0 +1,14 @@
+4000 ["hilo 0 listo", "hilo 1 listo", "hilo 2 listo", "hilo 3 listo"]
+hola udp 127.0.0.1 9301
+true desde-proceso
+verde negrita ╭─ t ───╮
+│ hola  │
+│ mundo │
+╰───────╯
+true matches: true false
+┌────────┬──────┐
+│ Nombre │ Edad │
+├────────┼──────┤
+│ Ana    │ 31   │
+│ Luis   │ 25   │
+└────────┴──────┘

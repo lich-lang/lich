@@ -1,0 +1,3 @@
+# espera: fuera de un bucle
+fn main()
+    break

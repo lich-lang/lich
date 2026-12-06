@@ -1,0 +1,90 @@
+## zip — crear archivos .zip (formato estándar, sin compresión: "store").
+##
+##     use zip
+##     var z = zip.Writer()
+##     z.add("hola.txt", "¡Hola!")
+##     z.add_file("docs/manual.pdf", "manual.pdf")     // ruta dentro del zip, archivo del disco
+##     z.save("paquete.zip")
+##
+## Sirve para paquetes, copias de seguridad, extensiones de VS Code (.vsix) y
+## documentos de Office. Cualquier programa (Windows, 7-Zip, unzip) los abre.
+
+use fs
+use hash
+
+class Entry
+    name: str
+    data: str
+    crc: u32
+    offset: int
+
+## Construye un archivo zip en memoria.
+class Writer
+    entries: List<Entry>
+    parts: List<str>
+    size: int = 0
+
+    ## Añade un archivo con este contenido (texto o bytes).
+    fn add(self, name: str, data: str)
+        let n = name.replace("\\", "/")
+        let crc = hash.crc32(data)
+        let e = Entry(n, "", crc, self.size)
+        self.entries.push(e)
+        // cabecera local
+        var h = _u32(0x04034b50) + _u16(20) + _u16(0x0800) + _u16(0) + _u16(0) + _u16(0x21)
+        h += _u32(crc) + _u32(data.len) + _u32(data.len) + _u16(n.len) + _u16(0) + n
+        self.parts.push(h)
+        self.parts.push(data)
+        self.size += h.len + data.len
+
+    ## Añade un archivo del disco con otro nombre dentro del zip.
+    fn add_file(self, name: str, disk_path: str) -> bool
+        if not fs.exists(disk_path) => return false
+        self.add(name, fs.read(disk_path))
+        return true
+
+    ## Añade una carpeta entera (con sus subcarpetas) bajo un prefijo.
+    fn add_dir(self, prefix: str, dir: str)
+        for f in fs.walk(dir)
+            let rel = f[dir.len + 1..].replace("\\", "/")
+            let dest = rel if prefix == "" else prefix + "/" + rel
+            self.add(dest, fs.read(f))
+
+    ## Bytes del zip completo.
+    fn bytes(self) -> str
+        var central: List<str> = list()
+        var csize = 0
+        for e in self.entries
+            var c = _u32(0x02014b50) + _u16(20) + _u16(20) + _u16(0x0800) + _u16(0) + _u16(0) + _u16(0x21)
+            let d = self._size_of(e)
+            c += _u32(e.crc) + _u32(d) + _u32(d) + _u16(e.name.len) + _u16(0) + _u16(0) + _u16(0) + _u16(0)
+            c += _u32(0) + _u32(e.offset) + e.name
+            central.push(c)
+            csize += c.len
+        let fin = (_u32(0x06054b50) + _u16(0) + _u16(0) + _u16(self.entries.len) + _u16(self.entries.len) +
+                   _u32(csize) + _u32(self.size) + _u16(0))
+        return self.parts.join("") + central.join("") + fin
+
+    fn _size_of(self, e: Entry) -> int
+        for i in 0..self.entries.len
+            if self.entries[i].name == e.name => return self.parts[i * 2 + 1].len
+        return 0
+
+    ## Guarda el zip en un archivo.
+    fn save(self, path: str) -> bool => fs.write(path, self.bytes())
+
+extern fn lich_str_from_byte(c: u8) -> str
+
+fn _byte(v: int) -> str => lich_str_from_byte((v & 255) as u8)
+fn _u16(v: int) -> str => _byte(v) + _byte(v >> 8)
+fn _u32(v: int) -> str => _byte(v) + _byte(v >> 8) + _byte(v >> 16) + _byte(v >> 24)
+
+test "zip"
+    var z = Writer()
+    z.add("a.txt", "hola")
+    z.add("carpeta/b.txt", "mundo")
+    let b = z.bytes()
+    assert_eq(b[0..4], "PK" + _byte(3) + _byte(4))
+    assert(b.contains("carpeta/b.txt"))
+    assert(z.save("_prueba.zip"))
+    fs.remove("_prueba.zip")

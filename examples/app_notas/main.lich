@@ -1,0 +1,43 @@
+﻿// App de notas con el framework de aplicaciones (pantallas + navegación + ajustes).
+use app
+use ui
+
+class Nota
+    titulo: str
+    texto: str
+
+class Lista is app.Screen
+    notas: List<Nota>
+    fn title(self) -> str => "Mis notas ($(self.notas.len))"
+    fn build(self, a: app.App)
+        if self.notas.len == 0
+            ui.note("Todavía no hay notas. Crea la primera.")
+        for n in self.notas
+            if ui.button("📝 " + n.titulo) => a.push(Editor(nota: n, lista: self))
+        ui.separator()
+        ui.row()
+        if ui.button("Nueva nota")
+            let n = Nota("Nota {self.notas.len + 1}", "")
+            self.notas.push(n)
+            a.push(Editor(nota: n, lista: self))
+        if ui.button("Ajustes") => a.push(Ajustes())
+        ui.end_row()
+
+class Editor is app.Screen
+    nota: Nota
+    lista: Lista
+    fn title(self) -> str => "Editar · $self.nota.titulo"
+    fn build(self, a: app.App)
+        self.nota.titulo = ui.textbox("Título", self.nota.titulo)
+        self.nota.texto = ui.textbox("Texto", self.nota.texto)
+        if ui.button("Guardar")
+            a.toast("Nota guardada ✓")
+            a.back()
+
+class Ajustes is app.Screen
+    fn title(self) -> str => "Ajustes"
+    fn build(self, a: app.App)
+        a.dark = ui.checkbox("Tema oscuro", a.dark)
+        ui.note("El tema se recuerda la próxima vez que abras la app.")
+
+fn main() => app.run(app.App(name: "Notas Lich"), Lista())

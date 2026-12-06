@@ -1,0 +1,3 @@
+# espera: tipos incompatibles
+fn main()
+    let s: str = 5

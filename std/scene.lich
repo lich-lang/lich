@@ -1,0 +1,175 @@
+## scene — framework de juegos orientado a objetos: escenas, entidades, colisiones,
+## cámara y cambio de escena. Construido sobre std/game.
+##
+##     use scene
+##     use game
+##
+##     class Jugador is scene.Entity
+##         fn update(self, dt: f64)
+##             if game.key_down(game.KEY_RIGHT) => self.x += 200 * dt
+##         fn draw(self) => game.rect(self.x, self.y, self.w, self.h, game.CYAN)
+##
+##     class Nivel is scene.Scene
+##         fn start(self)
+##             self.add(Jugador(x: 100, y: 300, w: 32, h: 32))
+##
+##     fn main() => scene.run(Nivel(), 960, 540, "Mi juego")
+##
+## Cada entidad tiene: x, y, w, h, vx, vy, alive, tag, layer. Sobrescribe update(dt),
+## draw() y on_hit(otra). Cada escena: start(), update(dt), draw() y draw_ui().
+
+use game
+
+class Entity
+    x: f64
+    y: f64
+    w: f64 = 32
+    h: f64 = 32
+    vx: f64 = 0
+    vy: f64 = 0
+    alive: bool = true
+    tag: str = ""
+    layer: int = 0
+    scene: Scene = nil
+
+    ## Lógica de cada fotograma (dt = segundos desde el anterior).
+    fn update(self, dt: f64)
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+
+    ## Dibujo (por defecto, un rectángulo gris).
+    fn draw(self) => game.rect(self.x, self.y, self.w, self.h, game.GRAY)
+
+    ## Se llama cuando choca con otra entidad.
+    fn on_hit(self, other: Entity)
+        return
+
+    ## Quita la entidad de la escena al final del fotograma.
+    fn destroy(self) => self.alive = false
+
+    fn center_x(self) -> f64 => self.x + self.w / 2
+    fn center_y(self) -> f64 => self.y + self.h / 2
+
+    ## ¿Se solapan los rectángulos?
+    fn overlaps(self, o: Entity) -> bool
+        return self.x < o.x + o.w and o.x < self.x + self.w and self.y < o.y + o.h and o.y < self.y + self.h
+
+    ## ¿Contiene el punto?
+    fn contains(self, px: f64, py: f64) -> bool
+        return px >= self.x and px < self.x + self.w and py >= self.y and py < self.y + self.h
+
+class Scene
+    entities: List<Entity>
+    pending: List<Entity>
+    cam_x: f64 = 0
+    cam_y: f64 = 0
+    zoom: f64 = 1
+    background: u32 = 0x14141AFF
+    time: f64 = 0
+    next: Scene = nil
+    quit: bool = false
+    collisions: bool = true
+
+    ## Se llama una vez al entrar en la escena.
+    fn start(self)
+        return
+
+    ## Lógica propia de la escena (además de la de sus entidades).
+    fn update(self, dt: f64)
+        return
+
+    ## Dibujo bajo las entidades (fondo, mapa...).
+    fn draw(self)
+        return
+
+    ## Dibujo encima de todo, sin cámara (marcador, menús).
+    fn draw_ui(self)
+        return
+
+    ## Añade una entidad (se incorpora al terminar el fotograma actual).
+    fn add(self, e: Entity) -> Entity
+        e.scene = self
+        self.pending.push(e)
+        return e
+
+    ## Entidades con una etiqueta.
+    fn with_tag(self, tag: str) -> List<Entity>
+        var out: List<Entity> = list()
+        for e in self.entities
+            if e.alive and e.tag == tag => out.push(e)
+        return out
+
+    ## Primera entidad con una etiqueta (o nil).
+    fn find(self, tag: str) -> Entity
+        for e in self.entities
+            if e.alive and e.tag == tag => return e
+        return nil
+
+    ## Cambia a otra escena al terminar este fotograma.
+    fn go(self, s: Scene) => self.next = s
+
+    ## Centra la cámara en una entidad.
+    fn follow(self, e: Entity)
+        self.cam_x = e.center_x() - game.width() / (2 * self.zoom)
+        self.cam_y = e.center_y() - game.height() / (2 * self.zoom)
+
+    fn _flush(self)
+        for e in self.pending
+            self.entities.push(e)
+        self.pending.clear()
+        var vivos: List<Entity> = list()
+        for e in self.entities
+            if e.alive => vivos.push(e)
+        self.entities = vivos
+
+    fn _step(self, dt: f64)
+        self.time += dt
+        self._flush()
+        self.update(dt)
+        for e in self.entities
+            if e.alive => e.update(dt)
+        if self.collisions
+            let n = self.entities.len
+            for i in 0..n
+                let a = self.entities[i]
+                if not a.alive => continue
+                for j in i + 1..n
+                    let b = self.entities[j]
+                    if b.alive and a.overlaps(b)
+                        a.on_hit(b)
+                        b.on_hit(a)
+        self._flush()
+
+    fn _render(self)
+        game.clear(self.background)
+        // cam_x/cam_y son la esquina superior izquierda; game.camera_begin recibe el centro
+        game.camera_begin(self.cam_x + game.width() / (2 * self.zoom), self.cam_y + game.height() / (2 * self.zoom), self.zoom)
+        self.draw()
+        var capa = 0
+        var hay_mas = true
+        while hay_mas and capa < 16
+            hay_mas = false
+            for e in self.entities
+                if e.layer == capa => e.draw()
+                if e.layer > capa => hay_mas = true
+            capa += 1
+        game.camera_end()
+        self.draw_ui()
+
+## Ejecuta el juego empezando por una escena. Cierra con Esc o la ventana.
+fn run(first: Scene, w: int = 960, h: int = 540, title: str = "Lich")
+    game.open(w, h, title)
+    var s = first
+    s.start()
+    while game.running() and not s.quit
+        var dt = game.dt() as f64
+        if dt > 0.1 => dt = 0.1
+        s._step(dt)
+        s._render()
+        game.present()
+        if s.next != nil
+            let n = s.next
+            s.next = nil
+            s = n
+            s.start()
+    game.close()

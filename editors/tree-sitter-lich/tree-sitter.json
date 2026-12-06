@@ -1,0 +1,25 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "lich",
+      "camelcase": "Lich",
+      "title": "Lich",
+      "scope": "source.lich",
+      "file-types": ["lich"],
+      "injection-regex": "^lich$",
+      "highlights": "queries/highlights.scm",
+      "locals": "queries/locals.scm",
+      "injections": "queries/injections.scm",
+      "tags": "queries/tags.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Gram?tica tree-sitter del lenguaje Lich",
+    "authors": [{ "name": "Equipo de Lich" }],
+    "links": { "repository": "https://github.com/lich-lang/lich" }
+  },
+  "bindings": { "c": true, "go": false, "node": false, "python": false, "rust": false, "swift": false }
+}

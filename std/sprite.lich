@@ -1,0 +1,41 @@
+# sprite — animaciones a partir de hojas de sprites.
+#
+#   use game
+#   use sprite
+#   let hoja = game.load_image("heroe.png")
+#   var correr = sprite.Anim(hoja, 32, 32, fila: 1, cuadros: 6, fps: 12)
+#   # en el bucle:
+#   correr.update(game.dt())
+#   correr.draw(x, y, escala: 3, espejo: mirando_izquierda)
+
+use game
+
+struct Anim
+    sheet: game.Image
+    fw: f64                 # ancho de cada cuadro
+    fh: f64                 # alto de cada cuadro
+    fila: i64 = 0           # fila de la hoja
+    cuadros: i64 = 1        # número de cuadros
+    fps: f64 = 10
+    bucle: bool = true
+    t: f64
+    frame: i64
+
+    fn update(self, dt: f64)
+        self.t += dt
+        let total = self.cuadros
+        let f = (self.t * self.fps) as i64
+        if self.bucle
+            self.frame = f % total
+        else
+            self.frame = min(f, total - 1)
+
+    fn finished(self) -> bool => not self.bucle and (self.t * self.fps) as i64 >= self.cuadros
+    fn reset(self)
+        self.t = 0
+        self.frame = 0
+
+    ## Dibuja el cuadro actual centrado en (x, y).
+    fn draw(self, x: f64, y: f64, escala: f64 = 1, rotacion: f64 = 0, espejo: bool = false)
+        self.sheet.draw_frame(self.frame as f64 * self.fw, self.fila as f64 * self.fh, self.fw, self.fh, x, y,
+                              escala, rotacion, espejo)

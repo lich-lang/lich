@@ -1,0 +1,6 @@
+# espera: quisiste decir 'vida'
+struct P
+    vida: i32
+fn main()
+    let p = P(1)
+    print(p.vidaa)

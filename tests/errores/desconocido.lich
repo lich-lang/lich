@@ -1,0 +1,4 @@
+# espera: quisiste decir 'contador'
+fn main()
+    let contador = 1
+    print(contadr)

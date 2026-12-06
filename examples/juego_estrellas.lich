@@ -1,0 +1,119 @@
+# Cazaestrellas — un juego 2D completo en ~100 líneas de Lich.
+# Mueve la nave con ← → (o A/D), atrapa estrellas y esquiva meteoritos.
+use game
+use rand
+use math
+
+struct Objeto
+    x: f32
+    y: f32
+    vel: f32
+    radio: f32
+    es_estrella: bool
+
+struct Particula
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    vida: f32
+    color: u32
+
+fn nuevo_objeto() -> Objeto
+    let estrella = rand.chance(0.6)
+    return Objeto(
+        x: rand.range(20, 780) as f32,
+        y: -20,
+        vel: rand.range(120, 260) as f32,
+        radio: 10 if estrella else rand.range(14, 26) as f32,
+        es_estrella: estrella)
+
+fn explosion(ps: *[Particula], x: f32, y: f32, color: u32)
+    for i in 0..18
+        let ang = rand.range(0, math.TAU)
+        let v = rand.range(60, 220)
+        ps.push(Particula(x, y, (math.cos(ang) * v) as f32, (math.sin(ang) * v) as f32, 1, color))
+
+fn main()
+    game.open(800, 600, "Cazaestrellas · hecho con Lich")
+    var nave_x: f32 = 400
+    var objetos: [Objeto] = []
+    var particulas: [Particula] = []
+    var puntos = 0
+    var vidas = 3
+    var reloj: f32 = 0
+    defer objetos.free()
+    defer particulas.free()
+
+    while game.running()
+        let dt = game.dt()
+        if vidas > 0
+            if game.key_down(game.KEY_LEFT) or game.key_down(game.KEY_A) => nave_x -= 420 * dt
+            if game.key_down(game.KEY_RIGHT) or game.key_down(game.KEY_D) => nave_x += 420 * dt
+            nave_x = clamp(nave_x, 30, 770)
+            reloj += dt
+            if reloj > 0.45
+                reloj = 0
+                objetos.push(nuevo_objeto())
+        elif game.key_pressed(game.KEY_ENTER)
+            vidas = 3
+            puntos = 0
+            objetos.clear()
+
+        # actualizar objetos (recorremos al revés para poder borrar)
+        var i = objetos.len - 1
+        while i >= 0
+            var o = objetos[i]
+            o.y += o.vel * dt
+            objetos[i] = o
+            let dx = o.x - nave_x
+            let dy = o.y - 540
+            if dx * dx + dy * dy < (o.radio + 22) * (o.radio + 22)
+                if o.es_estrella
+                    puntos += 10
+                    explosion(&particulas, o.x, o.y, game.YELLOW)
+                else
+                    vidas -= 1
+                    explosion(&particulas, o.x, o.y, game.RED)
+                objetos.remove(i)
+            elif o.y > 640
+                objetos.remove(i)
+            i -= 1
+
+        var j = particulas.len - 1
+        while j >= 0
+            var p = particulas[j]
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.vida -= dt * 1.6
+            particulas[j] = p
+            if p.vida <= 0 => particulas.remove(j)
+            j -= 1
+
+        # dibujar
+        game.clear(game.rgb(10, 12, 28))
+        for k in 0..60
+            let sx = ((k * 137) % 800) as f64
+            let sy = ((k * 91 + game.frame() / 3) % 600) as f64
+            game.circle(sx, sy, 1.2, game.rgba(255, 255, 255, 90))
+        for o in objetos
+            if o.es_estrella
+                game.circle(o.x, o.y, o.radio + 4, game.fade(game.YELLOW, 0.25))
+                game.circle(o.x, o.y, o.radio, game.YELLOW)
+            else
+                game.circle(o.x, o.y, o.radio, game.rgb(120, 92, 80))
+                game.circle(o.x - 4, o.y - 3, o.radio * 0.3, game.rgb(90, 68, 60))
+        for p in particulas
+            game.circle(p.x, p.y, 3, game.fade(p.color, p.vida))
+        game.triangle(nave_x, 520, nave_x - 22, 562, nave_x + 22, 562, game.CYAN)
+        game.circle(nave_x, 566, 6, game.fade(game.ORANGE, 0.5 + 0.5 * math.sin(game.time() * 20) as f32))
+
+        game.round_rect(12, 12, 220, 64, 12, game.rgba(255, 255, 255, 18))
+        game.text("Puntos  {puntos}", 26, 18, 24, game.WHITE)
+        game.text("Vidas   " + "♥" * vidas, 26, 46, 20, game.PINK)
+        game.text("{game.fps()} FPS", 720, 12, 14, game.GRAY)
+        if vidas <= 0
+            game.text_center("FIN DEL JUEGO", 400, 250, 48, game.WHITE)
+            game.text_center("Pulsa ENTER para jugar otra vez", 400, 310, 22, game.GRAY)
+        game.present()
+    game.close()

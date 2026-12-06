@@ -1,0 +1,23 @@
+// lichc — el compilador de Lich escrito en Lich (en construcción, por etapas).
+//
+//   lich run compiler/lich/main.lich -- tokens archivo.lich     tokens en formato canónico
+//
+// Etapas del autoalojamiento:
+//   1. lexer       ✓  (lexer.lich, verificado con tools/selfhost.lich)
+//   2. parser      pendiente
+//   3. tipos       pendiente
+//   4. generador C pendiente   -> cuando esté, Lich se compilará a sí mismo
+use os
+use lexer
+
+fn main()
+    let args = os.args()
+    if args.len < 3 or args[1] != "tokens"
+        print("uso: lichc tokens archivo.lich")
+        os.exit(2)
+    let lx = lexer.tokenize_file(args[2])
+    if lx.error != ""
+        eprint("error: " + lx.error)
+        os.exit(1)
+    for t in lx.toks
+        print(t)

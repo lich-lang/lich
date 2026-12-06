@@ -1,0 +1,34 @@
+# process — ejecutar otros programas.
+#
+#   use process
+#   let r = process.run("git --version")
+#   if r.ok() => print("tienes", r.output.trim())
+
+extern fn lich_proc_output(cmd: str, code: *i64) -> str
+extern fn lich_proc_pid() -> i64
+extern fn lich_os_run(cmd: str) -> i64
+extern fn lich_proc_spawn(exe: str, args: [str]) -> i64
+
+struct Result
+    code: i64
+    output: str
+
+    fn ok(self) -> bool => self.code == 0
+    fn lines(self) -> [str] => self.output.lines()
+
+## Ejecuta un comando y captura su salida.
+fn run(cmd: str) -> Result
+    var code = 0
+    let out = lich_proc_output(cmd, &code)
+    return Result(code, out)
+
+## Ejecuta un comando mostrando su salida en la terminal; devuelve el código.
+fn exec(cmd: str) -> i64 => lich_os_run(cmd)
+
+## Identificador de este proceso.
+fn pid() -> i64 => lich_proc_pid()
+
+## Lanza un programa con sus argumentos (sin pasar por la shell: los espacios y comillas
+## de los argumentos llegan tal cual), compartiendo la consola. Devuelve su código de
+## salida, o -1 si no se pudo lanzar.
+fn spawn(exe: str, args: [str]) -> i64 => lich_proc_spawn(exe, args)

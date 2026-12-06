@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lich — Documentación</title>
+<meta name="description" content="Lich: lenguaje de programación de sintaxis limpia que compila a código nativo tan rápido como C. Juegos, apps, datos, web y más.">
+<meta property="og:title" content="Lich — hermoso como Python, rápido como C">
+<meta property="og:description" content="Documentación oficial del lenguaje Lich %VERSION%">
+<meta property="og:image" content="lich.png">
+<meta name="theme-color" content="#121216">
+<link rel="icon" href="%LOGO%">
+<style>
+:root{--bg:#121216;--bg2:#16161b;--panel:#1c1c22;--line:#2a2a33;--text:#dddde3;--muted:#9a9aa8;--faint:#6a6a78;--acc:#9a82ff;--acc2:#7c5cff;--code:#0f0f13;--tip:#5fb38a;--warn:#e8b04a;--ex:#9a82ff}
+[data-theme=light]{--bg:#f7f4ec;--bg2:#efebe0;--panel:#fffdf8;--line:#e0dbcd;--text:#24242b;--muted:#5e5b66;--faint:#8e8a7e;--acc:#5b3fe0;--acc2:#5b3fe0;--code:#fbf9f3;--tip:#2f7a55;--warn:#a5701a;--ex:#5b3fe0}
+*{box-sizing:border-box}html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--text);font:16.5px/1.7 "Segoe UI",system-ui,-apple-system,sans-serif}
+aside{position:fixed;inset:0 auto 0 0;width:300px;background:var(--bg2);border-right:1px solid var(--line);overflow-y:auto;padding:20px 14px 60px}
+.brand{display:flex;gap:12px;align-items:center;margin:2px 8px 18px;text-decoration:none;color:var(--text)}
+.brand img{width:40px;height:40px;border:0}
+.brand b{font-size:21px;letter-spacing:.3px;font-weight:600}.brand small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.tools{display:flex;gap:8px;margin:0 4px 14px}
+#q{flex:1;padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit;font-size:14px;outline:none}
+#q:focus{border-color:var(--acc)}
+#theme{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:9px;cursor:pointer;width:40px;font-size:16px}
+.part{margin:16px 10px 4px;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--faint);font-weight:600}
+.navgroup a{display:block;text-decoration:none;color:var(--muted);font-size:14px;padding:4px 10px;border-radius:7px}
+.navgroup a.top{color:var(--text)}
+.navgroup a.sub{padding-left:24px;font-size:13px;display:none;color:var(--faint)}
+.navgroup.open a.sub{display:block}
+.navgroup a:hover{background:var(--panel)}.navgroup.open a.top{background:var(--panel);color:var(--acc);font-weight:600}
+main{margin-left:300px;padding:0 64px 120px;max-width:1080px}
+#results{display:none;padding-top:30px}#results.on{display:block}
+.res{display:block;padding:14px 16px;margin:10px 0;border:1px solid var(--line);border-radius:12px;background:var(--panel);text-decoration:none;color:var(--text)}
+.res b{color:var(--acc)}.res small{color:var(--faint);display:block}.res span{color:var(--muted);font-size:14px}.res mark{background:#7c5cff44;color:inherit;border-radius:3px}
+.doc{display:none;padding-top:34px}.doc.on{display:block}
+.crumb{color:var(--acc);font-size:13px;letter-spacing:1px;text-transform:uppercase;font-weight:600}
+h1{font-size:38px;margin:4px 0 14px;line-height:1.2;letter-spacing:.2px}h2{font-size:25px;margin:42px 0 8px;padding-top:6px;border-top:1px solid var(--line);padding-top:26px}h3{font-size:19px;margin:28px 0 6px}
+h2 .anchor::before,h3 .anchor::before{content:"#"}h2 .anchor,h3 .anchor{opacity:0;text-decoration:none;margin-left:-22px;width:22px;display:inline-block;color:var(--faint)}h2:hover .anchor,h3:hover .anchor{opacity:1}
+a{color:var(--acc)}
+code{font-family:"Cascadia Code","Cascadia Mono",Consolas,monospace;font-size:.88em;background:var(--code);border:1px solid var(--line);padding:1px 6px;border-radius:6px}
+kbd{font-family:inherit;font-size:.85em;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;background:var(--panel)}
+.codebox{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:16px 0;background:var(--code)}
+.codebar{display:flex;justify-content:space-between;align-items:center;padding:5px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--faint);background:var(--panel)}
+.copy{background:none;border:1px solid var(--line);color:var(--muted);border-radius:6px;cursor:pointer;font-size:12px;padding:2px 10px}
+.copy:hover{color:var(--text);border-color:var(--acc)}
+pre{margin:0;padding:16px 18px;overflow-x:auto;line-height:1.55}
+pre code{background:none;border:0;padding:0;font-size:14px}
+.k{color:#b39dff}.k2{color:#ff8fa3}.t{color:#6fc3df}.t2{color:#7fd3ef}.s{color:#a9cf9a}.int{color:#e8d5a3}.n{color:#f2b880}.c{color:#6c6c7a;font-style:italic}.cd{color:#8d88ae;font-style:italic}.f{color:#e8d5a3}
+[data-theme=light] .k{color:#5b3fe0}[data-theme=light] .k2{color:#b0274b}[data-theme=light] .t,[data-theme=light] .t2{color:#1f6f8b}[data-theme=light] .s{color:#3f7a3a}[data-theme=light] .int,[data-theme=light] .f{color:#7a5c12}[data-theme=light] .n{color:#a6531e}[data-theme=light] .c{color:#9a9585}[data-theme=light] .cd{color:#7a6fa0}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:16px 0;font-size:14.5px}
+th,td{border:1px solid var(--line);padding:8px 12px;text-align:left;vertical-align:top}th{background:var(--panel)}
+blockquote{margin:16px 0;padding:10px 16px;border-left:3px solid var(--acc);background:var(--panel);border-radius:0 10px 10px 0}
+.callout{margin:18px 0;padding:12px 16px 12px 16px;border:1px solid var(--line);border-left:4px solid var(--tip);border-radius:10px;background:var(--panel)}
+.callout b{display:block;font-size:13px;text-transform:uppercase;letter-spacing:.8px;color:var(--tip);margin-bottom:2px}
+.callout.warn{border-left-color:var(--warn)}.callout.warn b{color:var(--warn)}.callout.note{border-left-color:var(--acc)}.callout.note b{color:var(--acc)}
+.callout.ex{border-left-color:var(--ex)}.callout.ex b{color:var(--ex)}
+details{margin:10px 0 22px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:2px 14px}
+details summary{cursor:pointer;padding:8px 0;color:var(--acc);font-weight:600}details[open]{padding-bottom:10px}
+img{max-width:100%;border-radius:12px;border:1px solid var(--line);display:block;margin:16px auto}
+figure.diagram{margin:20px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow-x:auto;text-align:center}
+figure.diagram svg{max-width:100%;height:auto}
+.prevnext{display:flex;justify-content:space-between;gap:16px;margin-top:56px;padding-top:20px;border-top:1px solid var(--line)}
+.pn{display:block;padding:12px 16px;border:1px solid var(--line);border-radius:12px;text-decoration:none;color:var(--text);max-width:48%;background:var(--panel)}.pn:hover{border-color:var(--acc)}.pn.next{text-align:right;margin-left:auto}
+.hero{display:grid;grid-template-columns:auto 1fr;gap:26px;align-items:center;padding:60px 0 26px}
+.hero img{width:110px;height:110px;border:0;margin:0}.hero h1{font-size:52px;margin:0}.hero p{color:var(--muted);font-size:19px;margin:4px 0 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;margin:26px 0}
+.card{display:block;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--panel);text-decoration:none;color:var(--text)}
+.card:hover{border-color:var(--acc);transform:translateY(-1px)}.card b{display:block;font-size:17px;margin-bottom:4px}.card span{color:var(--muted);font-size:14px}
+.card i{font-style:normal;font-size:22px;display:block;margin-bottom:6px}
+#home{display:none}#home.on{display:block}
+.foot{margin-top:60px;color:var(--faint);font-size:13px}
+#menu{display:none}
+@media (max-width:960px){aside{transform:translateX(-100%);transition:.2s;z-index:5;box-shadow:0 0 40px #0008}aside.open{transform:none}
+main{margin:0;padding:0 18px 80px}#menu{display:block;position:fixed;top:12px;right:12px;z-index:6;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:10px;padding:8px 12px;font-size:16px}}
+</style>
+</head>
+<body>
+<button id="menu" aria-label="Menú">☰</button>
+<aside id="side">
+  <a class="brand" href="#"><img src="%LOGO%" alt=""><div><b>Lich</b><small>Documentación · %VERSION%</small></div></a>
+  <div class="tools"><input id="q" placeholder="Buscar…  (pulsa /)" autocomplete="off"><button id="theme" title="Tema claro / oscuro">◐</button></div>
+  <nav id="nav">%NAV%</nav>
+</aside>
+<main>
+  <div id="home">
+    <div class="hero"><img src="%LOGO%" alt="Lich"><div><h1>Lich</h1><p>Hermoso como Python, rápido como C. Documentación oficial · %VERSION% · funciona sin conexión</p></div></div>
+    <div class="cards">
+      <a class="card" href="#doc-00-programar-desde-cero"><i>🌱</i><b>Nunca he programado</b><span>Empieza aquí: qué es programar, explicado desde cero.</span></a>
+      <a class="card" href="#doc-03-primeros-pasos"><i>🚀</i><b>Primeros pasos</b><span>Tu primer programa en 5 minutos.</span></a>
+      <a class="card" href="#doc-28-clases-y-objetos"><i>🧩</i><b>Clases y objetos</b><span>Herencia, interfaces y proyectos grandes.</span></a>
+      <a class="card" href="#doc-13-framework-juegos"><i>🎮</i><b>Crear juegos</b><span>Ventana, dibujo, sonido, escenas y entidades.</span></a>
+      <a class="card" href="#doc-34-apps-y-escenas"><i>🪟</i><b>Apps de escritorio</b><span>Pantallas, navegación y ajustes guardados.</span></a>
+      <a class="card" href="#doc-33-datos"><i>📊</i><b>Datos</b><span>Tablas CSV, estadística y bases de datos.</span></a>
+      <a class="card" href="#doc-35-vulkan"><i>⚡</i><b>Vulkan</b><span>Gráficos de GPU moderna con tus shaders.</span></a>
+      <a class="card" href="#doc-37-ejercicios"><i>✍️</i><b>Ejercicios</b><span>Practica con soluciones paso a paso.</span></a>
+      <a class="card" href="#doc-31-editores"><i>🖥️</i><b>Editores</b><span>VS Code, Scrakk Studio, Neovim, Helix y Zed.</span></a>
+      <a class="card" href="#doc-30-vscode"><i>🧭</i><b>VS Code</b><span>Extensión con errores en vivo y autocompletado.</span></a>
+      <a class="card" href="#doc-39-chuleta"><i>📄</i><b>Chuleta</b><span>Todo el lenguaje en una página.</span></a>
+      <a class="card" href="#doc-36-interoperabilidad"><i>🔗</i><b>Otros lenguajes</b><span>Python, C#, C, C++ y Rust con Lich.</span></a>
+    </div>
+    <p class="foot">%NCHAP% capítulos · este archivo no necesita internet: puedes copiarlo a un pendrive.</p>
+  </div>
+  <div id="results"></div>
+  %BODY%
+</main>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const docs=$$('.doc'),groups=$$('.navgroup'),home=$('#home'),results=$('#results'),q=$('#q');
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const theme=store.get('lich-theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');
+document.documentElement.dataset.theme=theme;
+$('#theme').onclick=()=>{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;store.set('lich-theme',t)};
+function show(id){
+  let target=document.getElementById(id),doc=target&&(target.classList.contains('doc')?target:target.closest('.doc'));
+  results.classList.remove('on');
+  if(!doc){home.classList.add('on');docs.forEach(d=>d.classList.remove('on'));groups.forEach(g=>g.classList.remove('open'));scrollTo(0,0);return}
+  home.classList.remove('on');
+  docs.forEach(d=>d.classList.toggle('on',d===doc));
+  groups.forEach(g=>g.classList.toggle('open',g.dataset.doc===doc.id));
+  if(target===doc)scrollTo(0,0);else target.scrollIntoView();
+  document.title=doc.dataset.title+' — Lich';
+  $('#side').classList.remove('open');
+}
+function route(){const h=decodeURIComponent(location.hash.slice(1));if(h.startsWith('buscar=')){q.value=h.slice(7);search();return}show(h)}
+addEventListener('hashchange',route);
+const plain=docs.map(d=>({id:d.id,title:d.dataset.title,part:d.dataset.part,text:[...d.querySelectorAll('p,li,h2,h3,td,pre,.callout')].map(e=>e.textContent).join(' ')}));
+function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+function search(){
+  const v=q.value.trim().toLowerCase();
+  if(!v){route2();return}
+  const words=v.split(/\s+/);const hits=[];
+  for(const d of plain){const t=d.text.toLowerCase();if(!words.every(w=>t.includes(w)))continue;
+    const score=(d.title.toLowerCase().includes(v)?100:0)+words.reduce((a,w)=>a+t.split(w).length-1,0);
+    const at=t.indexOf(words[0]);const s=Math.max(0,at-70),snip=d.text.slice(s,at+150).replace(/\s+/g,' ');
+    hits.push({d,score,snip})}
+  hits.sort((a,b)=>b.score-a.score);
+  home.classList.remove('on');docs.forEach(d=>d.classList.remove('on'));results.classList.add('on');
+  results.innerHTML=`<h1>Resultados para “${esc(v)}”</h1>`+(hits.length?hits.map(h=>{let s=esc(h.snip);words.forEach(w=>{s=s.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),m=>'<mark>'+m+'</mark>')});
+    return `<a class="res" href="#${h.d.id}"><small>${esc(h.d.part)}</small><b>${esc(h.d.title)}</b><br><span>…${s}…</span></a>`}).join(''):'<p>No hay resultados. Prueba con otra palabra.</p>');
+}
+function route2(){results.classList.remove('on');route()}
+q.addEventListener('input',search);
+addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==q){e.preventDefault();q.focus()}if(e.key==='Escape'){q.value='';route2()}});
+$$('.copy').forEach(b=>b.onclick=()=>{const code=b.closest('.codebox').querySelector('code').innerText;navigator.clipboard.writeText(code).then(()=>{b.textContent='¡Copiado!';setTimeout(()=>b.textContent='Copiar',1400)})});
+$('#menu').onclick=()=>$('#side').classList.toggle('open');
+route();
+</script>
+</body>
+</html>

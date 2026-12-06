@@ -1,0 +1,5 @@
+# espera: no define el operador
+struct V
+    x: i32
+fn main()
+    let a = V(1) + V(2)

@@ -1,0 +1,227 @@
+# gfx — gráficos 3D (OpenGL) para motores y visualizaciones.
+#
+# Funciones de alto nivel (cámara, cubos, esferas, rejillas) y acceso
+# directo a OpenGL 1.1 para construir tu propio motor.
+#
+#   gfx.init3d()
+#   gfx.begin3d(game.BLACK, 60, aspecto)
+#   gfx.camera(math.v3(0, 2, 5), math.v3(0, 0, 0))
+#   gfx.cube(math.v3(0, 0, 0), 1, angulo, game.BLUE)
+#   gfx.end3d()
+use game
+use math
+
+extern fn lich_cv_begin3d(clear: u32, fov: f64, aspect: f64)
+extern fn lich_cv_camera(ex: f64, ey: f64, ez: f64, tx: f64, ty: f64, tz: f64)
+extern fn lich_cv_cube(x: f64, y: f64, z: f64, s: f64, angle: f64, c: u32)
+extern fn lich_cv_sphere(x: f64, y: f64, z: f64, r: f64, c: u32)
+extern fn lich_cv_line3d(x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64, c: u32)
+extern fn lich_cv_tri3d(x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64, x3: f64, y3: f64, z3: f64, c: u32)
+extern fn lich_cv_grid(n: i64, spacing: f64)
+extern fn lich_cv_end3d()
+
+## Prepara el modo 3D (llámalo una vez tras game.open).
+fn init3d()
+    return
+
+## Empieza a dibujar en 3D: color de fondo, campo de visión (grados) y aspecto (ancho/alto).
+fn begin3d(clear: u32, fov: f64, aspect: f64) => lich_cv_begin3d(clear, fov, aspect)
+## Coloca la cámara en `eye` mirando a `target`.
+fn camera(eye: math.Vec3, target: math.Vec3) => lich_cv_camera(eye.x, eye.y, eye.z, target.x, target.y, target.z)
+fn cube(pos: math.Vec3, size: f64, angle: f64, c: u32) => lich_cv_cube(pos.x, pos.y, pos.z, size, angle, c)
+fn sphere(pos: math.Vec3, r: f64, c: u32) => lich_cv_sphere(pos.x, pos.y, pos.z, r, c)
+fn line(a: math.Vec3, b: math.Vec3, c: u32) => lich_cv_line3d(a.x, a.y, a.z, b.x, b.y, b.z, c)
+fn triangle(a: math.Vec3, b: math.Vec3, c3: math.Vec3, c: u32) => lich_cv_tri3d(a.x, a.y, a.z, b.x, b.y, b.z, c3.x, c3.y, c3.z, c)
+## Rejilla en el suelo de (2n+1) líneas separadas `spacing`.
+fn grid(n: i64, spacing: f64) => lich_cv_grid(n, spacing)
+## Vuelve al modo 2D (para dibujar la interfaz encima).
+fn end3d() => lich_cv_end3d()
+
+# ---------------------------------------------------------------- OpenGL directo
+# Para motores propios: las funciones clásicas de OpenGL 1.1.
+const GL_POINTS = 0
+const GL_LINES = 1
+const GL_LINE_STRIP = 3
+const GL_TRIANGLES = 4
+const GL_TRIANGLE_STRIP = 5
+const GL_TRIANGLE_FAN = 6
+const GL_QUADS = 7
+const GL_DEPTH_TEST = 0x0B71
+const GL_BLEND = 0x0BE2
+const GL_CULL_FACE = 0x0B44
+const GL_TEXTURE_2D = 0x0DE1
+const GL_MODELVIEW = 0x1700
+const GL_PROJECTION = 0x1701
+const GL_COLOR_BUFFER_BIT = 0x4000
+const GL_DEPTH_BUFFER_BIT = 0x0100
+
+extern fn glBegin(mode: u32)
+extern fn glEnd()
+extern fn glVertex2f(x: f32, y: f32)
+extern fn glVertex3f(x: f32, y: f32, z: f32)
+extern fn glColor3f(r: f32, g: f32, b: f32)
+extern fn glColor4f(r: f32, g: f32, b: f32, a: f32)
+extern fn glNormal3f(x: f32, y: f32, z: f32)
+extern fn glTexCoord2f(u: f32, v: f32)
+extern fn glEnable(cap: u32)
+extern fn glDisable(cap: u32)
+extern fn glClear(mask: u32)
+extern fn glClearColor(r: f32, g: f32, b: f32, a: f32)
+extern fn glMatrixMode(mode: u32)
+extern fn glLoadIdentity()
+extern fn glLoadMatrixf(m: *f32)
+extern fn glMultMatrixf(m: *f32)
+extern fn glPushMatrix()
+extern fn glPopMatrix()
+extern fn glTranslatef(x: f32, y: f32, z: f32)
+extern fn glRotatef(angle: f32, x: f32, y: f32, z: f32)
+extern fn glScalef(x: f32, y: f32, z: f32)
+extern fn glLineWidth(w: f32)
+extern fn glPointSize(s: f32)
+extern fn glViewport(x: i32, y: i32, w: i32, h: i32)
+
+## Carga una matriz de Lich (math.Mat4) en OpenGL.
+fn load_matrix(m: math.Mat4)
+    var copia = m
+    glLoadMatrixf(copia.m.ptr)
+
+# ======================================================================== motor 3D: mallas, luces y cámaras
+extern fn lich_g3_mesh_new() -> i64
+extern fn lich_g3_mesh_tri(id: i64, x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64, x3: f64, y3: f64, z3: f64)
+extern fn lich_g3_mesh_tris(id: i64) -> i64
+extern fn lich_g3_load_obj(path: str) -> i64
+extern fn lich_g3_shape(kind: i64, p1: f64, p2: f64, p3: f64, segs: i64) -> i64
+extern fn lich_g3_draw(id: i64, x: f64, y: f64, z: f64, rx: f64, ry: f64, rz: f64, sx: f64, sy: f64, sz: f64, c: u32)
+extern fn lich_g3_light(on: bool, dx: f64, dy: f64, dz: f64, c: u32, ambient: f64)
+extern fn lich_g3_fog(on: bool, c: u32, start: f64, end: f64)
+extern fn lich_g3_wireframe(on: bool)
+
+## Un objeto 3D: una malla con posición, rotación (grados), escala y color.
+## Varios modelos pueden compartir la misma malla (se guarda una sola vez en la GPU).
+class Model
+    mesh: int
+    pos: math.Vec3 = math.v3(0, 0, 0)
+    rot: math.Vec3 = math.v3(0, 0, 0)
+    scale: math.Vec3 = math.v3(1, 1, 1)
+    color: u32 = 0xD8DAE0FF
+    visible: bool = true
+
+    ## Dibuja el modelo (entre begin3d y end3d).
+    fn draw(self)
+        if not self.visible or self.mesh == 0 => return
+        lich_g3_draw(self.mesh, self.pos.x, self.pos.y, self.pos.z, self.rot.x, self.rot.y, self.rot.z,
+                    self.scale.x, self.scale.y, self.scale.z, self.color)
+    ## Otro modelo con la misma malla (para dibujar muchos iguales).
+    fn copy(self) -> Model => Model(self.mesh, self.pos, self.rot, self.scale, self.color)
+    ## Número de triángulos.
+    prop triangles -> int => lich_g3_mesh_tris(self.mesh)
+    fn move_to(self, x: f32, y: f32, z: f32) => self.pos = math.v3(x, y, z)
+    fn rotate(self, dx: f32, dy: f32, dz: f32) => self.rot = math.v3(self.rot.x + dx, self.rot.y + dy, self.rot.z + dz)
+
+## Carga un modelo .obj (exportado desde Blender u otros). Devuelve nil si no existe.
+fn load_obj(path: str) -> Model
+    let id = lich_g3_load_obj(path)
+    if id == 0 => return nil
+    return Model(id)
+
+fn plane(w: f64 = 10, d: f64 = 10) -> Model => Model(lich_g3_shape(1, w, d, 0, 0))
+fn box(w: f64 = 1, h: f64 = 1, d: f64 = 1) -> Model => Model(lich_g3_shape(2, w, h, d, 0))
+fn ball(r: f64 = 0.5, segs: i64 = 32) -> Model => Model(lich_g3_shape(3, r, 0, 0, segs))
+fn cylinder(r: f64 = 0.5, h: f64 = 1, segs: i64 = 32) -> Model => Model(lich_g3_shape(4, r, h, 0, segs))
+fn cone(r: f64 = 0.5, h: f64 = 1, segs: i64 = 32) -> Model => Model(lich_g3_shape(5, r, h, 0, segs))
+fn torus(radius: f64 = 1, thickness: f64 = 0.3, segs: i64 = 40) -> Model => Model(lich_g3_shape(6, radius, thickness, 0, segs))
+
+## Malla vacía para construirla triángulo a triángulo (terrenos, procedural...).
+fn mesh() -> Model => Model(lich_g3_mesh_new())
+## Añade un triángulo a un modelo creado con mesh().
+fn add_triangle(m: Model, a: math.Vec3, b: math.Vec3, c: math.Vec3) => lich_g3_mesh_tri(m.mesh, a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+
+## Luz direccional (como el sol): dirección, color y luz ambiente (0..1).
+fn light(dir: math.Vec3, color: u32 = 0xFFFFFFFF, ambient: f64 = 0.25) => lich_g3_light(true, dir.x, dir.y, dir.z, color, ambient)
+fn no_light() => lich_g3_light(false, 0, 0, 0, 0, 0)
+## Niebla lineal entre dos distancias (da profundidad a escenas grandes).
+fn fog(color: u32, start: f64, end: f64) => lich_g3_fog(true, color, start, end)
+fn no_fog() => lich_g3_fog(false, 0, 0, 0)
+## Dibuja sólo las aristas (útil para depurar mallas).
+fn wireframe(on: bool) => lich_g3_wireframe(on)
+
+## Cámara que gira alrededor de un punto: arrastra con el botón derecho, rueda para acercar.
+class OrbitCamera
+    target: math.Vec3 = math.v3(0, 0, 0)
+    distance: f64 = 6
+    yaw: f64 = 45
+    pitch: f64 = 25
+    sensitivity: f64 = 0.3
+    private last_x: f64 = 0
+    private last_y: f64 = 0
+
+    fn update(self)
+        let mx = game.mouse_x() as f64
+        let my = game.mouse_y() as f64
+        if game.mouse_down(game.MOUSE_RIGHT)
+            self.yaw += (mx - self.last_x) * self.sensitivity
+            self.pitch = clamp(self.pitch + (my - self.last_y) * self.sensitivity, -89.0, 89.0)
+        self.last_x = mx
+        self.last_y = my
+        self.distance = clamp(self.distance * (1 - game.wheel() as f64 * 0.1), 0.5, 500.0)
+
+    prop eye -> math.Vec3
+        let y = math.radians(self.yaw)
+        let p = math.radians(self.pitch)
+        let d = self.distance
+        return math.v3(self.target.x + (math.cos(p) * math.cos(y) * d) as f32, self.target.y + (math.sin(p) * d) as f32,
+                       self.target.z + (math.cos(p) * math.sin(y) * d) as f32)
+
+    ## Aplica la cámara (después de begin3d).
+    fn apply(self) => camera(self.eye, self.target)
+
+## Cámara libre: WASD para moverte, Q/E para subir y bajar, botón derecho + ratón para mirar.
+class FlyCamera
+    pos: math.Vec3 = math.v3(0, 2, 6)
+    yaw: f64 = -90
+    pitch: f64 = -10
+    speed: f64 = 5
+    private last_x: f64 = 0
+    private last_y: f64 = 0
+
+    prop forward -> math.Vec3
+        let y = math.radians(self.yaw)
+        let p = math.radians(self.pitch)
+        return math.v3((math.cos(p) * math.cos(y)) as f32, math.sin(p) as f32, (math.cos(p) * math.sin(y)) as f32)
+
+    fn update(self, dt: f64)
+        let mx = game.mouse_x() as f64
+        let my = game.mouse_y() as f64
+        if game.mouse_down(game.MOUSE_RIGHT)
+            self.yaw += (mx - self.last_x) * 0.25
+            self.pitch = clamp(self.pitch - (my - self.last_y) * 0.25, -89.0, 89.0)
+        self.last_x = mx
+        self.last_y = my
+        let f = self.forward
+        let right = math.v3(-f.z, 0, f.x).normalized()
+        let v = (self.speed * dt) as f32
+        if game.key_down(game.KEY_W) => self.pos = self.pos + f * v
+        if game.key_down(game.KEY_S) => self.pos = self.pos - f * v
+        if game.key_down(game.KEY_D) => self.pos = self.pos + right * v
+        if game.key_down(game.KEY_A) => self.pos = self.pos - right * v
+        if game.key_down(game.KEY_E) => self.pos = self.pos + math.v3(0, v, 0)
+        if game.key_down(game.KEY_Q) => self.pos = self.pos - math.v3(0, v, 0)
+
+    fn apply(self) => camera(self.pos, self.pos + self.forward)
+
+test "cargar .obj y generar figuras"
+    let ruta = "_prueba_cubo.obj"
+    game_fs_write(ruta, "v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nf 1 2 3 4\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n")
+    let m = load_obj(ruta)
+    assert(m != nil)
+    assert_eq(m.triangles, 12)
+    assert(load_obj("no_existe.obj") == nil)
+    assert_eq(box().triangles, 12)
+    assert_eq(plane().triangles, 2)
+    assert(torus().triangles > 100)
+    game_fs_remove(ruta)
+
+extern fn lich_fs_write(path: str, data: str) -> bool
+extern fn lich_fs_remove(path: str) -> bool
+fn game_fs_write(p: str, d: str) -> bool => lich_fs_write(p, d)
+fn game_fs_remove(p: str) -> bool => lich_fs_remove(p)

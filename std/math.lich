@@ -1,0 +1,216 @@
+# math — matemáticas, vectores y matrices para juegos y motores gráficos.
+#
+#   use math
+#   let v = math.v2(3, 4)
+#   print(v.length())          # 5.0
+#   let d = math.sqrt(2.0)
+
+const PI = 3.141592653589793
+const TAU = 6.283185307179586
+const E = 2.718281828459045
+const DEG = 0.017453292519943295
+
+cinclude "<math.h>"
+extern fn sqrt(x: f64) -> f64
+extern fn sin(x: f64) -> f64
+extern fn cos(x: f64) -> f64
+extern fn tan(x: f64) -> f64
+extern fn asin(x: f64) -> f64
+extern fn acos(x: f64) -> f64
+extern fn atan(x: f64) -> f64
+extern fn atan2(y: f64, x: f64) -> f64
+extern fn pow(b: f64, e: f64) -> f64
+extern fn exp(x: f64) -> f64
+extern fn log(x: f64) -> f64
+extern fn log10(x: f64) -> f64
+extern fn log2(x: f64) -> f64
+extern fn floor(x: f64) -> f64
+extern fn ceil(x: f64) -> f64
+extern fn round(x: f64) -> f64
+extern fn trunc(x: f64) -> f64
+extern fn hypot(x: f64, y: f64) -> f64
+extern fn fmod(a: f64, b: f64) -> f64
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 => a + (b - a) * t
+fn sign(x: f64) -> f64 => 1.0 if x > 0 else (-1.0 if x < 0 else 0.0)
+fn radians(deg: f64) -> f64 => deg * DEG
+fn degrees(rad: f64) -> f64 => rad / DEG
+fn approx(a: f64, b: f64) -> bool => abs(a - b) < 0.000001
+
+# Interpolación suave (0..1)
+fn smoothstep(e0: f64, e1: f64, x: f64) -> f64
+    let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+# ------------------------------------------------------------------ Vec2
+struct Vec2
+    x: f32
+    y: f32
+
+    op + (self, o: Vec2) -> Vec2 => Vec2(self.x + o.x, self.y + o.y)
+    op - (self, o: Vec2) -> Vec2 => Vec2(self.x - o.x, self.y - o.y)
+    op * (self, k: f32) -> Vec2 => Vec2(self.x * k, self.y * k)
+    op / (self, k: f32) -> Vec2 => Vec2(self.x / k, self.y / k)
+    op == (self, o: Vec2) -> bool => self.x == o.x and self.y == o.y
+
+    fn dot(self, o: Vec2) -> f32 => self.x * o.x + self.y * o.y
+    fn length(self) -> f32 => sqrt(self.x * self.x + self.y * self.y) as f32
+    fn length2(self) -> f32 => self.x * self.x + self.y * self.y
+    fn distance(self, o: Vec2) -> f32 => (o - *self).length()
+    fn normalized(self) -> Vec2
+        let l = self.length()
+        if l == 0 => return Vec2(0, 0)
+        return Vec2(self.x / l, self.y / l)
+    fn rotated(self, rad: f32) -> Vec2
+        let c = cos(rad) as f32
+        let s = sin(rad) as f32
+        return Vec2(self.x * c - self.y * s, self.x * s + self.y * c)
+    fn angle(self) -> f32 => atan2(self.y, self.x) as f32
+    fn lerp(self, o: Vec2, t: f32) -> Vec2 => Vec2(self.x + (o.x - self.x) * t, self.y + (o.y - self.y) * t)
+    fn neg(self) -> Vec2 => Vec2(-self.x, -self.y)
+
+fn v2(x: f32, y: f32) -> Vec2 => Vec2(x, y)
+
+# ------------------------------------------------------------------ Vec3
+struct Vec3
+    x: f32
+    y: f32
+    z: f32
+
+    op + (self, o: Vec3) -> Vec3 => Vec3(self.x + o.x, self.y + o.y, self.z + o.z)
+    op - (self, o: Vec3) -> Vec3 => Vec3(self.x - o.x, self.y - o.y, self.z - o.z)
+    op * (self, k: f32) -> Vec3 => Vec3(self.x * k, self.y * k, self.z * k)
+    op / (self, k: f32) -> Vec3 => Vec3(self.x / k, self.y / k, self.z / k)
+    op == (self, o: Vec3) -> bool => self.x == o.x and self.y == o.y and self.z == o.z
+
+    fn dot(self, o: Vec3) -> f32 => self.x * o.x + self.y * o.y + self.z * o.z
+    fn cross(self, o: Vec3) -> Vec3 => Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
+    fn length(self) -> f32 => sqrt(self.x * self.x + self.y * self.y + self.z * self.z) as f32
+    fn normalized(self) -> Vec3
+        let l = self.length()
+        if l == 0 => return Vec3(0, 0, 0)
+        return *self / l
+    fn lerp(self, o: Vec3, t: f32) -> Vec3 => *self + (o - *self) * t
+    fn neg(self) -> Vec3 => Vec3(-self.x, -self.y, -self.z)
+
+fn v3(x: f32, y: f32, z: f32) -> Vec3 => Vec3(x, y, z)
+
+# ------------------------------------------------------------------ Vec4 / Quat
+struct Vec4
+    x: f32
+    y: f32
+    z: f32
+    w: f32
+
+    op + (self, o: Vec4) -> Vec4 => Vec4(self.x + o.x, self.y + o.y, self.z + o.z, self.w + o.w)
+    op * (self, k: f32) -> Vec4 => Vec4(self.x * k, self.y * k, self.z * k, self.w * k)
+
+# ------------------------------------------------------------------ Mat4 (columna mayor, como OpenGL)
+struct Mat4
+    m: [f32; 16]
+
+    op * (self, o: Mat4) -> Mat4
+        var r = Mat4()
+        for c in 0..4
+            for f in 0..4
+                var s: f32 = 0
+                for k in 0..4
+                    s += self.m[k * 4 + f] * o.m[c * 4 + k]
+                r.m[c * 4 + f] = s
+        return r
+
+    fn transform(self, v: Vec3) -> Vec3
+        let m = self.m
+        let w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15]
+        let x = m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12]
+        let y = m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13]
+        let z = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14]
+        if w != 0 and w != 1 => return Vec3(x / w, y / w, z / w)
+        return Vec3(x, y, z)
+
+    fn identity() -> Mat4
+        var r = Mat4()
+        r.m[0] = 1
+        r.m[5] = 1
+        r.m[10] = 1
+        r.m[15] = 1
+        return r
+
+    fn translate(v: Vec3) -> Mat4
+        var r = Mat4.identity()
+        r.m[12] = v.x
+        r.m[13] = v.y
+        r.m[14] = v.z
+        return r
+
+    fn scale(v: Vec3) -> Mat4
+        var r = Mat4.identity()
+        r.m[0] = v.x
+        r.m[5] = v.y
+        r.m[10] = v.z
+        return r
+
+    fn rotate_y(rad: f32) -> Mat4
+        var r = Mat4.identity()
+        let c = cos(rad) as f32
+        let s = sin(rad) as f32
+        r.m[0] = c
+        r.m[2] = -s
+        r.m[8] = s
+        r.m[10] = c
+        return r
+
+    fn rotate_x(rad: f32) -> Mat4
+        var r = Mat4.identity()
+        let c = cos(rad) as f32
+        let s = sin(rad) as f32
+        r.m[5] = c
+        r.m[6] = s
+        r.m[9] = -s
+        r.m[10] = c
+        return r
+
+    fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4
+        var r = Mat4()
+        let f = (1.0 / tan(fov_y / 2)) as f32
+        r.m[0] = f / aspect
+        r.m[5] = f
+        r.m[10] = (far + near) / (near - far)
+        r.m[11] = -1
+        r.m[14] = (2 * far * near) / (near - far)
+        return r
+
+    fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4
+        let f = (target - eye).normalized()
+        let s = f.cross(up).normalized()
+        let u = s.cross(f)
+        var r = Mat4.identity()
+        r.m[0] = s.x
+        r.m[4] = s.y
+        r.m[8] = s.z
+        r.m[1] = u.x
+        r.m[5] = u.y
+        r.m[9] = u.z
+        r.m[2] = -f.x
+        r.m[6] = -f.y
+        r.m[10] = -f.z
+        r.m[12] = -s.dot(eye)
+        r.m[13] = -u.dot(eye)
+        r.m[14] = f.dot(eye)
+        return r
+
+# ------------------------------------------------------------------ Rect
+struct Rect
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+
+    fn contains(self, px: f32, py: f32) -> bool => px >= self.x and px < self.x + self.w and py >= self.y and py < self.y + self.h
+    fn overlaps(self, o: Rect) -> bool => self.x < o.x + o.w and o.x < self.x + self.w and self.y < o.y + o.h and o.y < self.y + self.h
+    fn center(self) -> Vec2 => Vec2(self.x + self.w / 2, self.y + self.h / 2)
+
+test "vectores"
+    let a = v2(3, 4)
+    assert(a.length() == 5)
+    assert(v3(1, 0, 0).cross(v3(0, 1, 0)) == v3(0, 0, 1))

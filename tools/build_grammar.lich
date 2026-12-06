@@ -1,0 +1,145 @@
+// Compila la gramática tree-sitter de Lich y arma el paquete de idioma para
+// editores basados en tree-sitter (Scrakk Studio, Neovim, Helix, Zed...).
+//
+//   lich run tools/build_grammar.lich                -> genera, prueba, compila y empaqueta
+//   lich run tools/build_grammar.lich -- --sin-wasm  -> sin compilar a .wasm (usa el que haya)
+//
+// Necesita Node.js; tree-sitter-cli se instala solo en editors/tree-sitter-lich
+// (npm install). Resultado: editors/scrakk/lich/ con el mismo formato que las
+// carpetas de langs/ de Scrakk Studio:
+//
+//   lich/manifest.json        qué lenguaje aporta y dónde están parser y consultas
+//   lich/grammar.json         procedencia y sha256 de cada archivo
+//   lich/grammars/lich.wasm   el analizador compilado (ABI 15)
+//   lich/queries/*.scm        resaltado, ámbitos, símbolos, plegado, sangría...
+use fs
+use os
+use path
+use hash
+use datetime
+
+const CATEGORIAS = ["highlights", "injections", "locals", "tags", "folds", "indents", "textobjects", "rainbows"]
+
+fn ejecutar(orden: str, en: str) -> bool
+    print("  ❯ $orden")
+    let entrar = "cd /d \"$en\" && " if os.is_windows() else "cd \"$en\" && "
+    return os.run(entrar + orden) == 0
+
+fn comillas(s: str) -> str => "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+fn lista_json(xs: [str], sangria: str) -> str
+    var partes: List<str> = list()
+    for x in xs
+        partes.push(sangria + "  " + comillas(x))
+    return "[\n" + partes.join(",\n") + "\n" + sangria + "]"
+
+fn main()
+    let raiz = path.cwd()
+    let gram = path.join(path.join(raiz, "editors"), "tree-sitter-lich")
+    if not fs.exists(path.join(gram, "grammar.js"))
+        eprint("ejecútalo desde la carpeta de Lich (no se encontró editors/tree-sitter-lich/grammar.js)")
+        os.exit(1)
+    let args = os.args()
+    var con_wasm = true
+    for a in args
+        if a == "--sin-wasm" => con_wasm = false
+
+    print("Gramática tree-sitter de Lich\n")
+    if not fs.exists(path.join(gram, "node_modules"))
+        if not ejecutar("npm install --no-audit --no-fund", gram)
+            eprint("error: no se pudo instalar tree-sitter-cli (¿tienes Node.js?)")
+            os.exit(1)
+    if not ejecutar("npx tree-sitter generate", gram)
+        eprint("error: la gramática no se pudo generar (revisa grammar.js)")
+        os.exit(1)
+    if not ejecutar("npx tree-sitter test", gram)
+        eprint("error: fallan las pruebas de test/corpus")
+        os.exit(1)
+    let wasm = path.join(gram, "lich.wasm")
+    if con_wasm and not ejecutar("npx tree-sitter build --wasm -o lich.wasm", gram)
+        eprint("error: no se pudo compilar a WebAssembly")
+        os.exit(1)
+    if not fs.exists(wasm)
+        eprint("error: falta lich.wasm (compílalo sin --sin-wasm)")
+        os.exit(1)
+
+    // ---------------------------------------------------------- paquete
+    let destino = path.join(path.join(path.join(raiz, "editors"), "scrakk"), "lich")
+    fs.mkdir(path.join(raiz, "editors/scrakk"))
+    fs.mkdir(destino)
+    fs.mkdir(path.join(destino, "grammars"))
+    fs.mkdir(path.join(destino, "queries"))
+    let datos_wasm = fs.read(wasm)
+    fs.copy(wasm, path.join(destino, "grammars/lich.wasm"))
+    let sha_wasm = hash.sha256(datos_wasm)
+
+    var consultas: List<str> = list()
+    var entradas: List<str> = list()
+    for cat in CATEGORIAS
+        let archivo = "queries/$(cat).scm"
+        let origen = path.join(gram, archivo)
+        if not fs.exists(origen)
+            eprint("aviso: falta $archivo")
+            continue
+        fs.copy(origen, path.join(destino, archivo))
+        consultas.push(archivo)
+        entradas.push("""
+            {
+              "file": $(comillas(archivo)),
+              "category": $(comillas(cat)),
+              "source": "upstream",
+              "origin": "repo",
+              "license": "MIT",
+              "sha256": $(comillas(hash.sha256(fs.read(origen))))
+            }""")
+
+    let version = fs.read(path.join(raiz, "VERSION")).trim().split(" ")[0]
+    let manifiesto = """
+        {
+          "id": "lich.grammar.lich",
+          "name": "Lich (tree-sitter)",
+          "version": "$version",
+          "author": "Equipo de Lich",
+          "description": "Gramática tree-sitter oficial del lenguaje Lich: resaltado, símbolos, plegado, sangría y objetos de texto.",
+          "contributes": {
+            "languages": [
+              {
+                "id": "lich",
+                "aliases": ["Lich", "lich"],
+                "extensions": [".lich"],
+                "filenames": ["lich.toml"],
+                "grammars": [
+                  {
+                    "kind": "treeSitter",
+                    "parser": "grammars/lich.wasm",
+                    "queries": $(lista_json(consultas, "                    ")),
+                    "abi": "tree-sitter-abi-15",
+                    "sha256": "$sha_wasm"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+        """
+    fs.write(path.join(destino, "manifest.json"), manifiesto)
+
+    let procedencia = """
+        {
+          "language": "lich",
+          "symbol": "lich",
+          "source": "https://github.com/lich-lang/lich/tree/main/editors/tree-sitter-lich",
+          "abi": 15,
+          "builtAt": "$(datetime.now().format("%Y-%m-%dT%H:%M:%SZ"))",
+          "generatedBy": "tools/build_grammar.lich",
+          "queries": [$(entradas.join(","))
+          ],
+          "missingCategories": [],
+          "inherits": []
+        }
+        """
+    fs.write(path.join(destino, "grammar.json"), procedencia)
+
+    print("\n✓ paquete listo en editors/scrakk/lich")
+    print("  analizador: grammars/lich.wasm  ($(datos_wasm.len / 1024) KB, sha256 $(sha_wasm[0..12])…)")
+    print("  consultas:  $(consultas.len) archivos .scm")

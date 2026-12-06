@@ -1,0 +1,67 @@
+# csv — leer y escribir tablas CSV (hojas de cálculo).
+#
+#   use csv
+#   let filas = csv.parse(fs.read("datos.csv"))
+#   for f in filas => print(f[0], f[1])
+#   fs.write("salida.csv", csv.write(filas))
+
+use text
+
+## Convierte texto CSV en filas de celdas (admite comillas y saltos de línea entre comillas).
+fn parse(src: str, sep: u8 = ',') -> [[str]]
+    var rows: [[str]] = []
+    var row: [str] = []
+    var cell = text.Builder()
+    var quoted = false
+    var i = 0
+    while i < src.len
+        let c = src[i]
+        if quoted
+            if c == '"'
+                if i + 1 < src.len and src[i + 1] == '"'
+                    cell.add("\"")
+                    i += 1
+                else
+                    quoted = false
+            else
+                cell.add(src[i..i + 1])
+        elif c == '"'
+            quoted = true
+        elif c == sep
+            row.push(cell.to_str())
+            cell.clear()
+        elif c == '\n' or c == '\r'
+            if c == '\r' and i + 1 < src.len and src[i + 1] == '\n' => i += 1
+            row.push(cell.to_str())
+            cell.clear()
+            rows.push(row)
+            row = []
+        else
+            cell.add(src[i..i + 1])
+        i += 1
+    if cell.len() > 0 or row.len > 0
+        row.push(cell.to_str())
+        rows.push(row)
+    cell.done()
+    return rows
+
+fn _quote(s: str, sep: u8) -> str
+    if s.contains("\"") or s.contains("\n") or s.contains(chr(sep as i64))
+        return "\"" + s.replace("\"", "\"\"") + "\""
+    return s
+
+## Convierte filas en texto CSV.
+fn write(rows: [[str]], sep: u8 = ',') -> str
+    var b = text.Builder()
+    for r in rows
+        for i, cell in r
+            if i > 0 => b.add(chr(sep as i64))
+            b.add(_quote(cell, sep))
+        b.add("\n")
+    return b.done()
+
+test "csv"
+    let rows = parse("nombre,edad\nAna,31\n\"Pérez, Luis\",25\n")
+    assert_eq(rows.len, 3)
+    assert_eq(rows[2][0], "Pérez, Luis")
+    assert_eq(write(rows), "nombre,edad\nAna,31\n\"Pérez, Luis\",25\n")

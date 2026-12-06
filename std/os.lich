@@ -1,0 +1,29 @@
+# os — sistema operativo: argumentos, variables de entorno, procesos.
+#
+#   use os
+#   for a in os.args() => print(a)
+
+cinclude "lich_rt.h"
+extern fn lich_os_args() -> [str]
+extern fn lich_os_env(name: str) -> str
+extern fn lich_os_exit(code: i64)
+extern fn lich_os_run(cmd: str) -> i64
+extern fn lich_os_platform() -> str
+extern fn lich_os_exe_path() -> str
+extern fn lich_os_set_env(name: str, value: str) -> bool
+
+## Argumentos de la línea de comandos (el primero es el programa).
+fn args() -> [str] => lich_os_args()
+## Valor de una variable de entorno ("" si no existe).
+fn env(name: str) -> str => lich_os_env(name)
+## Termina el programa con un código de salida.
+fn exit(code: i64) => lich_os_exit(code)
+## Ejecuta un comando del sistema y devuelve su código de salida.
+fn run(cmd: str) -> i64 => lich_os_run(cmd)
+## "windows", "linux", "macos", "android" o "web".
+fn platform() -> str => lich_os_platform()
+fn is_windows() -> bool => lich_os_platform() == "windows"
+## Ruta completa de este ejecutable.
+fn exe_path() -> str => lich_os_exe_path()
+## Cambia una variable de entorno de este programa (y de los que lance).
+fn set_env(name: str, value: str) -> bool => lich_os_set_env(name, value)

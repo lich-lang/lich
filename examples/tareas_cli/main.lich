@@ -1,0 +1,76 @@
+# tareas — gestor de tareas de terminal (cli + term + json + text).
+#
+#   lich run examples/tareas_cli -- add "Comprar pan"
+#   lich run examples/tareas_cli -- list
+#   lich run examples/tareas_cli -- done 1
+use cli
+use term
+use json
+use text
+use fs
+use datetime
+
+const ARCHIVO = "tareas.json"
+
+struct Tarea
+    texto: str
+    hecha: bool
+    fecha: str
+
+fn cargar() -> [Tarea]
+    var out: [Tarea] = []
+    if not fs.exists(ARCHIVO) => return out
+    let v = json.parse(fs.read(ARCHIVO))
+    for i in 0..v.len()
+        let t = v.at(i)
+        out.push(Tarea(t.get("texto").as_str(), t.get("hecha").as_bool(), t.get("fecha").as_str()))
+    return out
+
+fn guardar(ts: [Tarea])
+    var arr = json.array()
+    for t in ts
+        var o = json.object()
+        o.set("texto", json.str(t.texto))
+        o.set("hecha", json.bool(t.hecha))
+        o.set("fecha", json.str(t.fecha))
+        arr.push(o)
+    fs.write(ARCHIVO, arr.pretty())
+
+fn mostrar(ts: [Tarea])
+    if ts.is_empty()
+        print(term.gray("  (no hay tareas)  añade una con: add \"texto\""))
+        return
+    var filas = [["#", "Estado", "Tarea", "Creada"]]
+    for i, t in ts
+        let estado = "✔ hecha" if t.hecha else "· pendiente"
+        filas.push([(i + 1).to_str(), estado, t.texto, t.fecha])
+    print(text.table(filas))
+    let pendientes = ts.count(fn(t) => not t.hecha)
+    print(term.cyan("  {pendientes} pendiente(s) de {ts.len}"))
+
+fn main()
+    var app = cli.App("tareas", "Gestor de tareas en la terminal")
+    app.positional("orden", "list, add, done o clear")
+    let args = app.parse()
+    var ts = cargar()
+    match args.pos(0)
+        "list" => mostrar(ts)
+        "add" =>
+            let texto = args.pos(1)
+            if texto.is_empty() => app.fail("falta el texto de la tarea")
+            ts.push(Tarea(texto, false, datetime.now().format("%d/%m %H:%M")))
+            guardar(ts)
+            print(term.green("✓ añadida: ") + texto)
+        "done" =>
+            let n = args.pos(1).to_int()
+            if n < 1 or n > ts.len => app.fail("número de tarea inválido")
+            var t = ts[n - 1]
+            t.hecha = true
+            ts[n - 1] = t
+            guardar(ts)
+            print(term.green("✓ completada: ") + t.texto)
+        "clear" =>
+            let quedan = ts.filter(fn(t) => not t.hecha)
+            guardar(quedan)
+            print(term.green("✓ borradas {ts.len - quedan.len} tarea(s) hechas"))
+        _ => app.fail("orden desconocida '{args.pos(0)}'")

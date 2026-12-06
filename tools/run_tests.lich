@@ -1,0 +1,102 @@
+// Batería de pruebas de regresión de Lich, escrita en Lich.
+//
+//   lich run tools/run_tests.lich                (todo)
+//   lich run tools/run_tests.lich -- --update    (regenera las salidas esperadas)
+//
+// * tests/<nombre>.lich se ejecuta y su salida debe coincidir con tests/<nombre>.out
+// * tests/errores/*.lich deben FALLAR al compilar con el mensaje de su primera línea (# espera: ...)
+// * los ejemplos de examples/ deben compilar
+// * los bloques `test` de la librería estándar deben pasar
+use fs
+use os
+use path
+use process
+
+var correctas = 0
+var fallidas = 0
+
+fn python() -> str
+    let p = os.env("LICH_PYTHON")
+    return p if p != "" else "python"
+
+fn lich(args: str) -> process.Result
+    let raiz = path.cwd()
+    let cmd = "\"" + python() + "\" \"" + path.join(path.join(raiz, "compiler"), "lich.py") + "\" --no-color " + args + " 2>&1"
+    return process.run(cmd)
+
+fn informe(ok: bool, nombre: str, detalle: str = "")
+    if ok
+        correctas += 1
+        print("  ✓ $nombre")
+    else
+        fallidas += 1
+        print("  ✗ $nombre")
+        if detalle != "" => print(detalle)
+
+fn q(p: str) -> str => "\"" + p + "\""
+
+fn main()
+    os.set_env("NO_COLOR", "1")
+    os.set_env("PYTHONIOENCODING", "utf-8")
+    let actualizar = "--update" in os.args()
+    let tests = path.join(path.cwd(), "tests")
+    if not fs.is_dir(tests)
+        eprint("ejecútalo desde la carpeta de Lich")
+        os.exit(2)
+
+    print("\n  Programas (salida esperada)")
+    var nombres = fs.list(tests)
+    nombres.sort()
+    for f in nombres
+        if not f.ends_with(".lich") => continue
+        let ruta = path.join(tests, f)
+        let r = lich("run -q " + q(ruta))
+        let salida = r.output.replace("\r\n", "\n")
+        let esperado_p = ruta[..ruta.len - ".lich".len] + ".out"
+        if actualizar or not fs.exists(esperado_p)
+            fs.write(esperado_p, salida)
+            print("  • $f: salida guardada")
+            continue
+        let esperado = fs.read(esperado_p).replace("\r\n", "\n")
+        informe(salida == esperado and r.ok(), f, "--- esperado ---\n$esperado\n--- obtenido ---\n$salida")
+
+    let errores = path.join(tests, "errores")
+    if fs.is_dir(errores)
+        print("\n  Errores de compilación esperados")
+        var lista = fs.list(errores)
+        lista.sort()
+        for f in lista
+            if not f.ends_with(".lich") => continue
+            let ruta = path.join(errores, f)
+            let primera = fs.read(ruta).lines()[0]
+            let k = primera.find("espera:")
+            let espera = primera[k + 7..].trim().lower() if k >= 0 else ""
+            let r = lich("check " + q(ruta))
+            informe(not r.ok() and r.output.lower().contains(espera), f, r.output)
+
+    print("\n  Ejemplos (deben compilar)")
+    let ejemplos = path.join(path.cwd(), "examples")
+    var entradas: List<str> = list()
+    for f in fs.walk(ejemplos, "*.lich")
+        let base = path.base(f)
+        let carpeta = path.base(path.dir(f))
+        if base == "main.lich" or path.dir(f) == ejemplos or carpeta == "benchmark" => entradas.push(f)
+    entradas.sort()
+    let tmp = os.env("TEMP") if os.env("TEMP") != "" else "/tmp"
+    for e in entradas
+        let salida = path.join(tmp, "lich_ej_" + path.base(path.dir(e)) + "_" + path.stem(e) + (".exe" if os.is_windows() else ""))
+        let r = lich("build " + q(e) + " -o " + q(salida))
+        informe(r.ok(), e[path.cwd().len + 1..], r.output)
+
+    print("\n  Bloques test de la librería estándar")
+    let std = path.join(path.cwd(), "std")
+    var mods = fs.list(std)
+    mods.sort()
+    for f in mods
+        let ruta = path.join(std, f)
+        if f.ends_with(".lich") and fs.read(ruta).contains("\ntest ")
+            let r = lich("test " + q(ruta))
+            informe(r.ok(), "std/$f", r.output)
+
+    print("\n  $correctas correctas, $fallidas fallidas")
+    os.exit(1 if fallidas > 0 else 0)

@@ -1,0 +1,44 @@
+// Crea una nueva propuesta de mejora (LEP) a partir de la plantilla.
+//
+//   lich run tools/lep.lich -- "Título de la mejora"
+use fs
+use os
+use path
+use datetime
+
+fn slug(s: str) -> str
+    let acentos = map("á" => "a", "é" => "e", "í" => "i", "ó" => "o", "ú" => "u", "ü" => "u", "ñ" => "n")
+    var t = s.lower()
+    for k, v in acentos
+        t = t.replace(k, v)
+    var out = ""
+    var guion = false
+    for i in 0..t.len
+        let c = t[i]
+        if (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9')
+            out += t[i..i + 1]
+            guion = false
+        elif not guion and out != ""
+            out += "-"
+            guion = true
+    return out.remove_suffix("-")
+
+fn main()
+    let args = os.args()
+    if args.len < 2
+        print("uso:  lich run tools/lep.lich -- \"Título de la mejora\"")
+        os.exit(1)
+    let titulo = args[1..].join(" ")
+    let dir = path.join(path.join(path.cwd(), "docs"), "evolucion")
+    var n = 0
+    for f in fs.list(dir)
+        if f.starts_with("LEP-") and f.len > 8 and f[4..8].is_digit()
+            n = max(n, f[4..8].to_int())
+    n += 1
+    let num = "LEP-{n:04}"
+    let plantilla = fs.read(path.join(dir, "LEP-0000-plantilla.md"))
+    let texto = plantilla.replace("LEP-0000", num).replace("{{TITULO}}", titulo).replace("{{FECHA}}", datetime.now().date_str())
+    let ruta = path.join(dir, num + "-" + slug(titulo) + ".md")
+    fs.write(ruta, texto)
+    print("  ✓ propuesta creada: $ruta")
+    print("    Rellénala y sigue la guía de mejora (docs/22-mejorar-lich.md)")

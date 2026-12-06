@@ -1,0 +1,5 @@
+# espera: debe devolver un valor
+fn f() -> i32
+    return
+fn main()
+    print(f())

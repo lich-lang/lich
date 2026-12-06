@@ -1,0 +1,30 @@
+# compilados y cachés
+build/
+*.exe
+*.o
+*.obj
+__pycache__/
+*.pyc
+tests/_*
+
+# se publican aparte: instaladores en GitHub Releases, la web en GitHub Pages
+dist/
+docs/site/
+
+# gramática tree-sitter: dependencias y compilados locales
+editors/tree-sitter-lich/node_modules/
+editors/tree-sitter-lich/build/
+editors/tree-sitter-lich/*.wasm
+
+# archivos de datos que crean los ejemplos al ejecutarse
+examples/**/tareas.txt
+examples/**/*.ini
+
+# sistema y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+# datos locales de Scrakk Studio
+.scrakk/

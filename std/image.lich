@@ -1,0 +1,108 @@
+## image — imágenes PNG e iconos: cargar, crear, recortar, escalar, mezclar y guardar.
+##
+##     use image
+##     fn main()
+##         let foto = image.load("logo.png")              // nil si no existe o no es PNG
+##         let icono = foto.crop(100, 100, 512, 512).resize(256, 256)
+##         icono.round_corners(56)
+##         icono.save("icono.png")
+##         icono.save_ico("app.ico")                       // 16, 24, 32, 48, 64, 128 y 256 px
+##
+## Los colores son enteros 0xRRGGBBAA. Ayudas: image.rgba(r, g, b, a), image.red(c)...
+## Sin bibliotecas externas: el lector y el escritor PNG van incluidos en Lich.
+
+use fs
+
+csource "lich_image.c"
+
+extern fn lich_img_new(w: i64, h: i64, color: i64) -> *void
+extern fn lich_img_load(path: str) -> *void
+extern fn lich_img_free(img: *void)
+extern fn lich_img_w(img: *void) -> i64
+extern fn lich_img_h(img: *void) -> i64
+extern fn lich_img_get(img: *void, x: i64, y: i64) -> i64
+extern fn lich_img_set(img: *void, x: i64, y: i64, c: i64)
+extern fn lich_img_crop(img: *void, x: i64, y: i64, w: i64, h: i64) -> *void
+extern fn lich_img_resize(img: *void, w: i64, h: i64) -> *void
+extern fn lich_img_draw(dst: *void, src: *void, x: i64, y: i64)
+extern fn lich_img_round_corners(img: *void, radius: f64)
+extern fn lich_img_save_png(img: *void, path: str) -> bool
+extern fn lich_img_save_ico(img: *void, path: str) -> bool
+
+## Una imagen en memoria. Se libera sola con free(img) o al terminar el programa.
+class Image
+    handle: *void
+
+    ## Ancho en píxeles.
+    prop width -> i64 => lich_img_w(self.handle)
+    ## Alto en píxeles.
+    prop height -> i64 => lich_img_h(self.handle)
+
+    deinit()
+        lich_img_free(self.handle)
+
+    ## Color del píxel (x, y) como 0xRRGGBBAA (0 fuera de la imagen).
+    fn get(self, x: i64, y: i64) -> i64 => lich_img_get(self.handle, x, y)
+    ## Cambia el color del píxel (x, y).
+    fn set(self, x: i64, y: i64, color: i64) => lich_img_set(self.handle, x, y, color)
+    ## Copia de un rectángulo (lo que quede fuera es transparente).
+    fn crop(self, x: i64, y: i64, w: i64, h: i64) -> Image => Image(lich_img_crop(self.handle, x, y, w, h))
+    ## Copia escalada (promedio por área al reducir, bilineal al ampliar).
+    fn resize(self, w: i64, h: i64) -> Image => Image(lich_img_resize(self.handle, w, h))
+    ## Copia escalada a un ancho, manteniendo la proporción.
+    fn resize_width(self, w: i64) -> Image => self.resize(w, (self.height * w + self.width / 2) / self.width)
+    ## Dibuja otra imagen encima, en (x, y), respetando su transparencia.
+    fn draw(self, other: Image, x: i64 = 0, y: i64 = 0) => lich_img_draw(self.handle, other.handle, x, y)
+    ## Redondea las esquinas (con borde suavizado).
+    fn round_corners(self, radius: f64) => lich_img_round_corners(self.handle, radius)
+    ## Guarda como PNG. Devuelve false si no se pudo escribir.
+    fn save(self, path: str) -> bool => lich_img_save_png(self.handle, path)
+    ## Guarda un icono .ico de Windows con todos los tamaños habituales.
+    fn save_ico(self, path: str) -> bool => lich_img_save_ico(self.handle, path)
+
+    ## Aplica una función a cada píxel: img.map_pixels(fn(c: i64) => c | 0xFF)
+    fn map_pixels(self, f: fn(i64) -> i64)
+        for y in 0..self.height
+            for x in 0..self.width
+                lich_img_set(self.handle, x, y, f(lich_img_get(self.handle, x, y)))
+
+## Imagen nueva de w × h rellena de un color (transparente por defecto).
+fn create(w: i64, h: i64, color: i64 = 0) -> Image => Image(lich_img_new(w, h, color))
+
+## Carga un PNG. Devuelve nil si el archivo no existe o no es un PNG válido.
+fn load(path: str) -> Image
+    let h = lich_img_load(path)
+    if h == nil => return nil
+    return Image(h)
+
+## Compone un color 0xRRGGBBAA.
+fn rgba(r: i64, g: i64, b: i64, a: i64 = 255) -> i64 => ((r & 255) << 24) | ((g & 255) << 16) | ((b & 255) << 8) | (a & 255)
+fn red(c: i64) -> i64 => (c >> 24) & 255
+fn green(c: i64) -> i64 => (c >> 16) & 255
+fn blue(c: i64) -> i64 => (c >> 8) & 255
+fn alpha(c: i64) -> i64 => c & 255
+## El mismo color con otra transparencia (0-255).
+fn with_alpha(c: i64, a: i64) -> i64 => (c & 0xFFFFFF00) | (a & 255)
+
+test "crear, pintar, escalar y guardar"
+    let img = create(4, 2, rgba(255, 0, 0))
+    assert_eq(img.width, 4)
+    assert_eq(red(img.get(1, 1)), 255)
+    img.set(0, 0, rgba(0, 0, 255, 128))
+    assert_eq(blue(img.get(0, 0)), 255)
+    assert_eq(alpha(img.get(0, 0)), 128)
+    let big = img.resize(8, 4)
+    assert_eq(big.height, 4)
+    let tmp = "lich-image-prueba.png"
+    assert(big.save(tmp))
+    let back = load(tmp)
+    assert(back != nil)
+    assert_eq(back.width, 8)
+    assert_eq(back.get(7, 3), big.get(7, 3))
+    let c = back.crop(-1, -1, 3, 3)
+    assert_eq(alpha(c.get(0, 0)), 0)
+    let lienzo = create(2, 2, rgba(0, 0, 0))
+    lienzo.draw(create(1, 1, rgba(255, 255, 255, 255)), 1, 1)
+    assert_eq(red(lienzo.get(1, 1)), 255)
+    assert_eq(red(lienzo.get(0, 0)), 0)
+    fs.remove(tmp)

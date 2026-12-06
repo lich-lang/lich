@@ -1,0 +1,158 @@
+// lich — lanzador nativo de Lich, escrito en Lich (sustituye al antiguo Launcher.cs).
+//
+// Varias versiones de Lich conviven sin chocar:
+//     <instalación>\bin\lich.exe              (este programa, en el PATH)
+//     <instalación>\versions\0.2.0-alpha\    (cada versión completa y separada)
+//
+// Versión elegida (de más a menos prioritaria):
+//     1. variable LICH_VERSION (la pone un entorno virtual activado)
+//     2. archivo .lich-version más cercano (lich use 0.2)
+//     3. versión global de ~/.lich/config.toml (lich use 0.2 --global)
+//     4. la más reciente instalada
+// En una copia suelta (bin\ junto a compiler\) se usa esa copia directamente.
+//
+// Compilar:  lich build installer/launcher/main.lich --release -o bin/lich.exe
+use os
+use fs
+use path
+use process
+
+const CANALES = list("canary", "pre-alpha", "alpha", "beta", "rc", "stable", "lts", "eol")
+
+fn eprintln(s: str) => eprint("lich: " + s)
+
+// clave de orden de una versión: 0.2.0-beta.1 -> [0, 2, 0, 3, 1]
+fn clave(slug: str) -> List<int>
+    var nums: List<int> = list()
+    var actual = ""
+    for i in 0..slug.len
+        let c = slug[i]
+        if c >= '0' and c <= '9'
+            actual += slug[i..i + 1]
+        elif actual != ""
+            nums.push(actual.to_int())
+            actual = ""
+    if actual != "" => nums.push(actual.to_int())
+    while nums.len < 4 => nums.push(0)
+    var canal = 5
+    for i in 0..CANALES.len
+        if slug.contains("-" + CANALES[i]) => canal = i
+    return list(nums[0], nums[1], nums[2], canal, nums[3])
+
+fn mas_nueva(a: str, b: str) -> bool
+    let ka = clave(a)
+    let kb = clave(b)
+    for i in 0..ka.len
+        if ka[i] != kb[i] => return ka[i] > kb[i]
+    return a > b
+
+fn instaladas(dir: str) -> List<str>
+    var out: List<str> = list()
+    if not fs.is_dir(dir) => return out
+    for nombre in fs.list(dir)
+        if fs.exists(path.join(path.join(path.join(dir, nombre), "compiler"), "lich.py")) => out.push(nombre)
+    // ordenar de más nueva a más antigua (inserción)
+    for i in 1..out.len
+        let v = out[i]
+        var j = i - 1
+        while j >= 0 and mas_nueva(v, out[j])
+            out[j + 1] = out[j]
+            j -= 1
+        out[j + 1] = v
+    return out
+
+fn elegir(pedida: str, versiones: List<str>) -> str
+    if pedida == "" => return versiones[0] if versiones.len > 0 else ""
+    let p = pedida.trim().lower().replace(" ", "-")
+    for v in versiones
+        if v == p => return v
+    for v in versiones
+        if v.starts_with(p) => return v
+        if p.is_alpha() and v.contains("-" + p) => return v
+    return ""
+
+fn buscar_hacia_arriba(nombre: str) -> str
+    var d = path.cwd()
+    loop
+        let f = path.join(d, nombre)
+        if fs.exists(f) => return f
+        let padre = path.dir(d)
+        if padre == d or padre == "" => return ""
+        d = padre
+
+fn version_global() -> str
+    var home = os.env("USERPROFILE")
+    if home == "" => home = os.env("HOME")
+    let cfg = path.join(path.join(home, ".lich"), "config.toml")
+    if not fs.exists(cfg) => return ""
+    for linea in fs.read(cfg).lines()
+        let l = linea.trim()
+        if l.starts_with("default_version")
+            let k = l.find("=")
+            if k > 0 => return l[k + 1..].trim().replace("\"", "")
+    return ""
+
+fn buscar_en_path(exe: str) -> str
+    let sep = ";" if os.is_windows() else ":"
+    for d in os.env("PATH").split(sep)
+        let p = path.join(d.trim(), exe)
+        if d.trim() != "" and fs.exists(p) and not p.contains("WindowsApps") => return p
+    return ""
+
+fn main()
+    let exe_dir = path.dir(os.exe_path())
+    let padre = path.dir(exe_dir)
+    var raiz = ""
+    if fs.exists(path.join(path.join(padre, "compiler"), "lich.py"))
+        raiz = padre                                      // copia suelta / desarrollo
+    else
+        let vdir = path.join(padre, "versions")
+        let versiones = instaladas(vdir)
+        if versiones.len == 0
+            eprintln("no hay ninguna versión instalada en $vdir; vuelve a ejecutar el instalador")
+            os.exit(1)
+        var pedida = os.env("LICH_VERSION")
+        var motivo = "LICH_VERSION"
+        if pedida == ""
+            let pin = buscar_hacia_arriba(".lich-version")
+            if pin != ""
+                pedida = fs.read(pin).trim()
+                motivo = pin
+        if pedida == ""
+            pedida = version_global()
+            motivo = "la versión global (~/.lich/config.toml)"
+        let elegida = elegir(pedida, versiones)
+        if elegida == ""
+            eprintln("la versión '$pedida' (pedida por $motivo) no está instalada")
+            eprint("       instaladas: " + versiones.join(", "))
+            eprint("       instálala con su instalador o cambia de versión con:  lich use <versión>")
+            os.exit(1)
+        raiz = path.join(vdir, elegida)
+    let script = path.join(path.join(raiz, "compiler"), "lich.py")
+    // Python: LICH_PYTHON · incluido · py -3 · python del PATH
+    var py = os.env("LICH_PYTHON")
+    var args: List<str> = list()
+    if py == "" or not fs.exists(py)
+        py = ""
+        for cand in list(path.join(path.join(raiz, "python"), "python.exe"), path.join(path.join(padre, "python"), "python.exe"))
+            if py == "" and fs.exists(cand) => py = cand
+    if py == "" and os.is_windows()
+        py = buscar_en_path("py.exe")
+        if py != "" => args.push("-3")
+    if py == "" => py = buscar_en_path("python.exe" if os.is_windows() else "python3")
+    if py == ""
+        eprintln("Lich necesita Python 3.10 o superior")
+        eprint("       instálalo con:  winget install Python.Python.3.12   (o desde python.org, marcando 'Add to PATH')")
+        os.exit(1)
+    args.push("-X")
+    args.push("utf8")
+    args.push(script)
+    let mios = os.args()
+    for i in 1..mios.len => args.push(mios[i])
+    os.set_env("PYTHONIOENCODING", "utf-8")
+    os.set_env("LICH_LAUNCHER", os.exe_path())
+    let codigo = process.spawn(py, args)
+    if codigo == -1
+        eprintln("no se pudo ejecutar Python ($py)")
+        os.exit(1)
+    os.exit(codigo)

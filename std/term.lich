@@ -1,0 +1,147 @@
+# term — terminal: colores, estilos, cursor, teclas, menús y barras de progreso.
+#
+#   use term
+#   print(term.green("✓ listo") + " " + term.bold("en 0.3 s"))
+#   let opcion = term.menu("¿Qué quieres hacer?", ["Jugar", "Opciones", "Salir"])
+#   if term.confirm("¿Guardar cambios?") => guardar()
+
+use io
+use os
+
+extern fn lich_term_size(w: *i64, h: *i64)
+extern fn lich_term_is_tty() -> bool
+extern fn lich_term_getkey() -> i64
+extern fn lich_term_key_ready() -> bool
+
+const KEY_UP = 1001
+const KEY_DOWN = 1002
+const KEY_RIGHT = 1003
+const KEY_LEFT = 1004
+const KEY_ENTER = 13
+const KEY_ESCAPE = 27
+const KEY_BACKSPACE = 8
+const KEY_SPACE = 32
+
+## Colores activados (por defecto sólo si la salida es una terminal y no existe NO_COLOR).
+var enabled = lich_term_is_tty() and os.env("NO_COLOR").is_empty()
+
+fn _esc(code: str, s: str) -> str => "\e[{code}m{s}\e[0m" if enabled else s
+
+# ------------------------------------------------------------ colores y estilos
+fn bold(s: str) -> str => _esc("1", s)
+fn dim(s: str) -> str => _esc("2", s)
+fn italic(s: str) -> str => _esc("3", s)
+fn underline(s: str) -> str => _esc("4", s)
+fn inverse(s: str) -> str => _esc("7", s)
+fn red(s: str) -> str => _esc("31", s)
+fn green(s: str) -> str => _esc("32", s)
+fn yellow(s: str) -> str => _esc("33", s)
+fn blue(s: str) -> str => _esc("34", s)
+fn magenta(s: str) -> str => _esc("35", s)
+fn cyan(s: str) -> str => _esc("36", s)
+fn gray(s: str) -> str => _esc("90", s)
+## Color exacto RGB (terminales modernas).
+fn rgb(s: str, r: i64, g: i64, b: i64) -> str => _esc("38;2;{r};{g};{b}", s)
+## Fondo RGB.
+fn bg(s: str, r: i64, g: i64, b: i64) -> str => _esc("48;2;{r};{g};{b}", s)
+## Quita los códigos de color de un texto.
+fn strip(s: str) -> str
+    var out = ""
+    var i = 0
+    while i < s.len
+        if s[i] == 27
+            while i < s.len and s[i] != 'm' => i += 1
+            i += 1
+        else
+            let st = i
+            while i < s.len and s[i] != 27 => i += 1
+            out += s[st..i]
+    return out
+
+# ------------------------------------------------------------ pantalla y cursor
+fn clear() => write("\e[2J\e[H")
+fn clear_line() => write("\r\e[2K")
+fn move(col: i64, row: i64) => write("\e[{row};{col}H")
+fn up(n: i64 = 1) => write("\e[{n}A")
+fn down(n: i64 = 1) => write("\e[{n}B")
+fn hide_cursor() => write("\e[?25l")
+fn show_cursor() => write("\e[?25h")
+fn width() -> i64
+    var w = 0
+    var h = 0
+    lich_term_size(&w, &h)
+    return w
+fn height() -> i64
+    var w = 0
+    var h = 0
+    lich_term_size(&w, &h)
+    return h
+## ¿La salida es una terminal real (no un archivo o tubería)?
+fn is_tty() -> bool => lich_term_is_tty()
+
+# ------------------------------------------------------------ teclado
+## Espera una tecla (sin pulsar Enter). Flechas: term.KEY_UP, ...
+fn key() -> i64 => lich_term_getkey()
+## ¿Hay una tecla pulsada esperando? (para bucles en tiempo real)
+fn key_ready() -> bool => lich_term_key_ready()
+
+# ------------------------------------------------------------ interacción
+## Pregunta sí/no. Enter = respuesta por defecto.
+fn confirm(question: str, default: bool = true) -> bool
+    let hint = "[S/n]" if default else "[s/N]"
+    let r = io.input("{cyan("?")} {bold(question)} {gray(hint)} ").trim().lower()
+    if r.is_empty() => return default
+    return r == "s" or r == "si" or r == "sí" or r == "y" or r == "yes"
+
+## Pide un texto con valor por defecto.
+fn ask(question: str, default: str = "") -> str
+    let extra = gray(" ({default})") if not default.is_empty() else ""
+    let r = io.input("{cyan("?")} {bold(question)}{extra} ").trim()
+    return default if r.is_empty() else r
+
+## Menú navegable con flechas. Devuelve el índice elegido (-1 con Escape).
+fn menu(title: str, options: [str]) -> i64
+    var sel = 0
+    print("{cyan("?")} {bold(title)}")
+    hide_cursor()
+    loop
+        for i, o in options
+            clear_line()
+            if i == sel
+                print(cyan("❯ " + o))
+            else
+                print("  " + o)
+        let k = key()
+        if k == KEY_UP => sel = (sel - 1 + options.len) % options.len
+        elif k == KEY_DOWN => sel = (sel + 1) % options.len
+        elif k == KEY_ENTER or k == 10
+            show_cursor()
+            return sel
+        elif k == KEY_ESCAPE
+            show_cursor()
+            return -1
+        up(options.len)
+
+## Barra de progreso en la misma línea: term.progress(0.42, "Copiando")
+fn progress(fraction: f64, label: str = "", size: i64 = 30)
+    let f = clamp(fraction, 0.0, 1.0)
+    let full = (f * size as f64) as i64
+    let bar = "█" * full + "░" * (size - full)
+    write("\r{label} {magenta(bar)} {(f * 100):>5.1}%")
+    if f >= 1 => print()
+
+## Cuadro con borde alrededor de un texto.
+fn box(s: str, title: str = "") -> str
+    let ls = s.lines()
+    defer ls.free()
+    var w = title.char_count() + 2
+    for l in ls => w = max(w, strip(l).char_count())
+    var out = "╭─" + title + "─" * (w - title.char_count() + 1) + "╮\n"
+    for l in ls => out += "│ " + l + " " * (w - strip(l).char_count()) + " │\n"
+    return out + "╰" + "─" * (w + 2) + "╯"
+
+## Animación de espera: llama a spinner(i) en un bucle.
+fn spinner(i: i64, label: str)
+    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    defer frames.free()
+    write("\r{cyan(frames[i % frames.len])} {label}")

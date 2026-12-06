@@ -1,0 +1,10 @@
+manos Espada
+0 7
+(nadie) Ana
+9.0 true forma de área 9.0
+5.0
+3
+{"nombre":"Ana","edad":31,"rol":"Admin","etiquetas":["vip","dice \"hola\""],"puntos":{"oro":3}}
+Ana 31 Admin ["vip", "dice \"hola\""] 3
+Eva 100 Arco [1.5,2]
+[1, 2, 3]

@@ -1,0 +1,97 @@
+// Prueba de programación orientada a objetos: clases, herencia, interfaces,
+// super, is/as, privados, y la sintaxis fácil de teclado (List<T>, $x, then).
+
+interface Forma
+    fn area(self) -> f64
+    fn nombre(self) -> str
+
+class Animal
+    nombre: str
+    edad: int = 1
+    private secreto: int = 42
+
+    init(nombre: str, edad: int = 1)
+        self.nombre = nombre
+        self.edad = edad
+
+    fn hablar(self) -> str => "..."
+    fn presentarse(self) -> str => "Soy $self.nombre y digo " + self.hablar()
+    fn pista(self) -> int => self.secreto
+
+class Perro is Animal
+    raza: str = "mestizo"
+
+    fn hablar(self) -> str => "¡Guau!"
+    fn traer(self) => print("$self.nombre trae la pelota")
+
+class Gato is Animal
+    fn hablar(self) -> str => "Miau"
+    fn presentarse(self) -> str => super.presentarse() + " (y me voy)"
+
+class Circulo is Forma
+    r: f64
+    fn area(self) -> f64 => 3.14159 * self.r * self.r
+    fn nombre(self) -> str => "círculo"
+
+class Rect is Forma
+    w, h: f64
+    fn area(self) -> f64 => self.w * self.h
+    fn nombre(self) -> str => "rectángulo"
+    fn to_str(self) -> str => "Rect $(self.w)x$(self.h)"
+
+class Nodo
+    valor: int
+    siguiente: Nodo = nil
+
+class Contador
+    total: int
+    deinit()
+        print("adiós, contador con $self.total")
+
+fn doble(x: int) -> int => x * 2
+fn mas_uno(x: int) -> int => x + 1
+
+fn main()
+    let p = Perro("Rex", 3)
+    let g = Gato("Luna")
+    print(p.presentarse())
+    print(g.presentarse())
+    p.traer()
+    print(p.raza, p.edad, g.edad, p.pista())
+
+    // lista de la clase común (Animal), despacho dinámico
+    let zoo = [p, g, Animal("Bicho")]
+    for a in zoo
+        print(a.nombre, "->", a.hablar())
+        if a is Perro
+            let perro = a as Perro
+            perro.traer()
+
+    print(g is Perro, g is Animal, g is not Gato)
+
+    // interfaces
+    let formas: List<Forma> = list(Circulo(1.0), Rect(2.0, 3.0))
+    var total = 0.0
+    for f in formas
+        total += f.area()
+        print("$(f.nombre()): {f.area():.2}")
+    print("total {total:.2}")
+    print(formas[1])
+
+    // nil y estructuras enlazadas
+    var lista = Nodo(1, Nodo(2, Nodo(3)))
+    var suma = 0
+    var n = lista
+    while n != nil
+        suma += n.valor
+        n = n.siguiente
+    print("suma enlazada $suma")
+
+    // mapas y pipe sin símbolos raros
+    let edades: Map<str, int> = map("ana" => 30, "luis" => 25)
+    print(edades["ana"], edades.len)
+    print(5 then doble then mas_uno)
+
+    let c = Contador(7)
+    print(c)
+    free(c)

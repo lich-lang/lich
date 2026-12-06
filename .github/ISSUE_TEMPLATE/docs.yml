@@ -1,0 +1,21 @@
+name: 📚 Documentación
+description: Algo se explica mal, falta o tiene un error.
+labels: ["documentación"]
+body:
+  - type: input
+    id: capitulo
+    attributes:
+      label: Capítulo
+      placeholder: "28-clases-y-objetos.md"
+    validations:
+      required: true
+  - type: textarea
+    id: problema
+    attributes:
+      label: ¿Qué está mal o qué falta?
+    validations:
+      required: true
+  - type: textarea
+    id: sugerencia
+    attributes:
+      label: ¿Cómo lo explicarías tú? (opcional)

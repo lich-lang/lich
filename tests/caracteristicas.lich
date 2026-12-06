@@ -1,0 +1,170 @@
+# Prueba integral de características del lenguaje
+const MAX = 5
+var contador_global = 0
+
+enum Estado
+    Quieto
+    Corriendo
+    Saltando = 10
+
+struct Vec2
+    x: f32
+    y: f32
+
+    op + (self, o: Vec2) -> Vec2 => Vec2(self.x + o.x, self.y + o.y)
+    op * (self, k: f32) -> Vec2 => Vec2(self.x * k, self.y * k)
+    op == (self, o: Vec2) -> bool => self.x == o.x and self.y == o.y
+
+    fn len2(self) -> f32 => self.x * self.x + self.y * self.y
+    fn zero() -> Vec2 => Vec2(0, 0)
+
+struct Jugador
+    nombre: str
+    vida: i32 = 100
+    pos: Vec2 = Vec2(1, 2)
+    estado: Estado = Estado.Quieto
+    items: [str]
+
+    fn herir(self, d: i32)
+        self.vida -= d
+        if self.vida < 0 => self.vida = 0
+
+    fn vivo(self) -> bool => self.vida > 0
+
+struct Nodo
+    valor: i32
+    sig: *Nodo
+
+fn fib(n: i64) -> i64
+    if n < 2 => return n
+    return fib(n - 1) + fib(n - 2)
+
+fn aplicar(f: fn(i32) -> i32, v: i32) -> i32 => f(v)
+
+fn doble(x: i32) -> i32 => x * 2
+
+fn describir(e: Estado) -> str
+    match e
+        .Quieto => return "quieto"
+        .Corriendo => return "corriendo"
+        _ => return "otro"
+
+fn suma_lista(xs: [i32]) -> i32
+    var t = 0
+    for x in xs
+        t += x
+    return t
+
+fn saludo(n: str) -> str
+    let s = "Hola, " + n
+    return s
+
+fn main()
+    # números y aritmética
+    let a = 7
+    let b: f32 = 2.5
+    print("a={a} b={b} a*b={a as f32 * b} 7/2={7 / 2} 7%3={7 % 3} 2**10={2 ** 10}")
+    let nombre_corto = "ab"
+    print("pi con 3 decimales: {3.14159265:.3}  hex {255:x}  bin {5:b}  pad [{42:>6}] [{7:03}] [{nombre_corto:<5}]")
+    print("fib(25) =", fib(25))
+
+    # texto
+    let t = "  Lich Es Genial  "
+    print("[{t.trim()}] {t.trim().upper()} {t.trim().lower()} len={t.len}")
+    let partes = "a,b,c".split(",")
+    print(partes, partes.len, partes.join(" | "))
+    print("contiene 'Es': {t.contains("Es")}", "reemplazo:", "hola mundo".replace("mundo", "Lich"))
+    print("slice: {"abcdef"[1..4]}  byte: {"A"[0]}  to_int: {"42".to_int() + 1}")
+    var acum = ""
+    for i in 0..3
+        acum += "{i};"
+    print("acum = {acum}")
+    print(saludo("Ana"))
+
+    # structs, métodos y operadores
+    var p = Jugador("Ana", items: ["espada"])
+    p.items.push("escudo")
+    p.herir(30)
+    print(p.nombre, "vida", p.vida, "vivo", p.vivo(), "items", p.items)
+    let v = Vec2(1, 2) + Vec2(3, 4) * 2
+    print("v = {v}  len2 = {v.len2()}  zero = {Vec2.zero()}  igual = {v == Vec2(7, 10)}")
+    print(p)
+
+    # enums y match
+    var e = Estado.Corriendo
+    print("estado:", e, describir(e), Estado.Saltando as i32)
+    match 15
+        0 => print("cero")
+        1..10 => print("pequeño")
+        10..=20 => print("mediano")
+        _ => print("grande")
+
+    # listas
+    var nums = [5, 3, 9, 1]
+    nums.push(7)
+    nums.sort()
+    print("nums {nums} suma {suma_lista([1, 2, 3])} contiene 9: {nums.contains(9)} pop {nums.pop()} -> {nums}")
+    var ys: [i32] = []
+    for i in 0..10 by 3
+        ys.push(i as i32)
+    for i in 10..0 by -4
+        ys.push(i as i32)
+    print("ys = {ys} primero {ys.first()} último {ys.last()}")
+    for i, s in ["x", "y"]
+        print("  {i}: {s}")
+
+    # mapas
+    var edades: {str: i32} = {}
+    edades["ana"] = 30
+    edades["luis"] = 25
+    edades["ana"] += 1
+    print("ana tiene {edades["ana"]}, hay {edades.len} personas, tiene 'eva': {edades.has("eva")}")
+    var cuenta: {str: i32} = {}
+    for w in "el gato y el perro y el pez".split(" ")
+        cuenta[w] += 1
+    print("el ->", cuenta["el"], " y ->", cuenta.get("y", 0), " zz ->", cuenta.get("zz", -1))
+    let m2 = {1: "uno", 2: "dos"}
+    for k, val in m2
+        print("  {k} => {val}")
+
+    # punteros y memoria
+    var n3 = new Nodo(3, nil)
+    var n2 = new Nodo(2, n3)
+    var n1 = new Nodo(1, n2)
+    var cur = n1
+    var suma = 0
+    while cur != nil
+        suma += cur.valor
+        cur = cur.sig
+    print("lista enlazada suma =", suma)
+    free(n1)
+    free(n2)
+    free(n3)
+
+    # funciones como valores y lambdas
+    print("aplicar doble:", aplicar(doble, 21), " lambda:", aplicar(fn(x: i32) => x + 100, 1))
+
+    # arreglos fijos
+    var mat: [f32; 4] = [1, 0, 0, 1]
+    mat[1] = 5
+    print("mat = {mat} len {mat.len}")
+
+    # control
+    var k = 0
+    loop
+        k += 1
+        if k == 3 => continue
+        if k > MAX => break
+    print("k =", k, "max(3,9) =", max(3, 9), "abs(-4.5) =", abs(-4.5), "clamp =", clamp(15, 0, 10))
+    let msg = "par" if k % 2 == 0 else "impar"
+    print("k es {msg}")
+    contador_global += 2
+    print("global:", contador_global)
+    defer print("¡defer al final!")
+    print("fin del main")
+
+test "operadores de vectores"
+    assert(Vec2(1, 1) + Vec2(1, 1) == Vec2(2, 2))
+
+test "fibonacci"
+    assert(fib(10) == 55)

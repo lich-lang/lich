@@ -1,0 +1,4 @@
+# espera: espera 2 argumentos
+fn suma(a: i32, b: i32) -> i32 => a + b
+fn main()
+    print(suma(1))

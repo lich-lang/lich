@@ -1,0 +1,81 @@
+# tilemap — mapas de casillas (plataformas, RPG, puzles).
+#
+#   use tilemap
+#   var mapa = tilemap.from_text("""
+#       ##########
+#       #........#
+#       #..@.....#
+#       ##########
+#       """, 32)
+#   mapa.draw_colors(fn(c) => game.GRAY if c == '#' else game.DARK)
+#   if mapa.solid_at(x, y) => ...
+
+use game
+
+struct Map
+    w: i64
+    h: i64
+    size: f64          # tamaño de cada casilla en píxeles
+    cells: [u8]
+
+    fn get(self, cx: i64, cy: i64) -> u8
+        if cx < 0 or cy < 0 or cx >= self.w or cy >= self.h => return 0
+        return self.cells[cy * self.w + cx]
+    fn set(self, cx: i64, cy: i64, v: u8)
+        if cx < 0 or cy < 0 or cx >= self.w or cy >= self.h => return
+        self.cells[cy * self.w + cx] = v
+    ## Casilla en coordenadas del mundo (píxeles).
+    fn at(self, x: f64, y: f64) -> u8 => self.get((x / self.size).floor() as i64, (y / self.size).floor() as i64)
+    ## ¿Es sólida la casilla en (x, y)? (por defecto, '#' es sólido)
+    fn solid_at(self, x: f64, y: f64) -> bool => self.at(x, y) == '#'
+    ## ¿Un rectángulo toca alguna casilla sólida?
+    fn rect_hits(self, x: f64, y: f64, w: f64, h: f64) -> bool
+        return self.solid_at(x, y) or self.solid_at(x + w - 1, y) or self.solid_at(x, y + h - 1) or self.solid_at(x + w - 1, y + h - 1)
+    ## Busca la primera casilla con el carácter c. Devuelve índice (cy * w + cx) o -1.
+    fn find(self, c: u8) -> i64 => self.cells.index_of(c)
+    fn pixel_w(self) -> f64 => self.w as f64 * self.size
+    fn pixel_h(self) -> f64 => self.h as f64 * self.size
+
+    ## Dibuja cada casilla con el color que devuelva la función.
+    fn draw_colors(self, color_of: fn(u8) -> u32)
+        for cy in 0..self.h
+            for cx in 0..self.w
+                let c = color_of(self.cells[cy * self.w + cx])
+                if c != 0 => game.rect(cx as f64 * self.size, cy as f64 * self.size, self.size, self.size, c)
+
+    ## Dibuja usando una hoja de tiles: tile_of(c) devuelve el número de tile (-1 = nada).
+    fn draw_tiles(self, sheet: game.Image, tile_px: f64, tile_of: fn(u8) -> i64)
+        let per_row = (sheet.w as f64 / tile_px) as i64
+        for cy in 0..self.h
+            for cx in 0..self.w
+                let t = tile_of(self.cells[cy * self.w + cx])
+                if t < 0 => continue
+                let sx = (t % per_row) as f64 * tile_px
+                let sy = (t / per_row) as f64 * tile_px
+                sheet.draw_part(sx, sy, tile_px, tile_px, cx as f64 * self.size, cy as f64 * self.size, self.size, self.size)
+
+## Crea un mapa a partir de texto (una línea por fila).
+fn from_text(text: str, size: f64) -> Map
+    let rows = text.lines()
+    defer rows.free()
+    var w = 0
+    for r in rows => w = max(w, r.len)
+    var m = Map(w, rows.len, size)
+    m.cells.reserve(w * rows.len)
+    for r in rows
+        for i in 0..w
+            m.cells.push(r[i] if i < r.len else ' ')
+    return m
+
+## Mapa vacío (relleno con `fill`).
+fn new_map(w: i64, h: i64, size: f64, fill: u8 = ' ') -> Map
+    var m = Map(w, h, size)
+    for i in 0..(w * h) => m.cells.push(fill)
+    return m
+
+test "mapa"
+    let m = from_text("###\n#@#\n###", 10)
+    assert(m.w == 3 and m.h == 3)
+    assert(m.solid_at(5, 5))
+    assert_eq(m.at(15, 15), '@')
+    assert_eq(m.find('@'), 4)

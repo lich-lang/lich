@@ -1,0 +1,24 @@
+# rand — números aleatorios rápidos (xoshiro256**).
+#
+#   use rand
+#   let dado = rand.int(1, 7)       # 1..6
+#   if rand.chance(0.25) => print("¡crítico!")
+
+cinclude "lich_rt.h"
+extern fn lich_rand_seed(s: u64)
+extern fn lich_rand_u64() -> u64
+extern fn lich_rand_f64() -> f64
+extern fn lich_rand_range(a: i64, b: i64) -> i64
+
+## Fija la semilla (misma semilla = misma secuencia).
+fn seed(s: u64) => lich_rand_seed(s)
+## Entero en [a, b)  (b excluido).
+fn int(a: i64, b: i64) -> i64 => lich_rand_range(a, b)
+## Decimal en [0, 1).
+fn float() -> f64 => lich_rand_f64()
+## Decimal en [a, b).
+fn range(a: f64, b: f64) -> f64 => a + (b - a) * lich_rand_f64()
+## true con probabilidad p (0..1).
+fn chance(p: f64) -> bool => lich_rand_f64() < p
+## 64 bits aleatorios.
+fn bits() -> u64 => lich_rand_u64()

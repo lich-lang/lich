@@ -1,0 +1,87 @@
+// Gestor de tareas: secciones con barra lateral, diálogo de confirmación,
+// desplazamiento con la rueda, ajustes guardados y atajos de teclado.
+use app
+use ui
+use game
+use fs
+
+var tareas: List<str> = list()
+var hechas: List<bool> = list()
+
+fn guardar()
+    var lineas: List<str> = list()
+    for i in 0..tareas.len
+        lineas.push(("x " if hechas[i] else "  ") + tareas[i])
+    fs.write("tareas.txt", lineas.join("\n"))
+
+fn cargar()
+    for l in fs.read("tareas.txt").lines()
+        if l.len < 3 => continue
+        hechas.push(l.starts_with("x"))
+        tareas.push(l[2..])
+    if tareas.len == 0
+        for t in list("Probar Lich", "Leer «Aprende Lich paso a paso»", "Hacer un juego", "Compartir el proyecto")
+            tareas.push(t)
+            hechas.push(false)
+
+class Lista is app.Screen
+    nueva: str = ""
+    borrar: int = -1
+
+    fn title(self) -> str => "Tareas"
+
+    fn build(self, a: app.App)
+        ui.row()
+        self.nueva = ui.textbox("Nueva tarea", self.nueva)
+        if (ui.button("Añadir") or a.ctrl(game.KEY_N)) and self.nueva.trim() != ""
+            tareas.push(self.nueva.trim())
+            hechas.push(false)
+            self.nueva = ""
+            guardar()
+            a.toast("Tarea añadida")
+        ui.end_row()
+        ui.separator()
+        for i in 0..tareas.len
+            ui.row()
+            let antes = hechas[i]
+            hechas[i] = ui.checkbox(tareas[i], hechas[i])
+            if hechas[i] != antes => guardar()
+            if ui.button("Borrar")
+                self.borrar = i
+                a.confirm("borrar", "¿Borrar «$(tareas[i])»?")
+            ui.end_row()
+        if a.answer("borrar") == app.YES and self.borrar >= 0
+            tareas.remove(self.borrar)
+            hechas.remove(self.borrar)
+            guardar()
+            a.toast("Tarea borrada")
+
+class Resumen is app.Screen
+    fn title(self) -> str => "Resumen"
+    fn build(self, a: app.App)
+        var n = 0
+        for h in hechas
+            if h => n += 1
+        ui.title("$n de $(tareas.len) hechas")
+        ui.progress(n as f32 / max(1, tareas.len) as f32)
+        ui.note("Consejo: Ctrl+N añade la tarea escrita; la rueda del ratón desplaza la lista.")
+
+class Ajustes is app.Screen
+    fn title(self) -> str => "Ajustes"
+    fn build(self, a: app.App)
+        a.dark = ui.checkbox("Tema oscuro", a.dark)
+        let avisos = ui.checkbox("Mostrar avisos", a.setting_bool("avisos", true))
+        a.set_bool("avisos", avisos)
+        if ui.button("Vaciar la lista") => a.confirm("vaciar", "¿Borrar todas las tareas?")
+        if a.answer("vaciar") == app.YES
+            tareas.clear()
+            hechas.clear()
+            guardar()
+
+fn main()
+    cargar()
+    let a = app.App(name: "Tareas")
+    a.section(Lista(), "✓")
+    a.section(Resumen(), "Σ")
+    a.section(Ajustes(), "≡")
+    app.run(a)

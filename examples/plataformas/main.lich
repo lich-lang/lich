@@ -1,0 +1,107 @@
+# Plataformas — muestra del kit de juegos de Lich.
+# Flechas/A-D para moverte, ESPACIO para saltar (o mando: stick + A). F11 pantalla completa.
+use game
+use tilemap
+use physics
+use particles
+use tween
+use math
+
+const NIVEL = """
+    ################################################
+    #..............................................#
+    #..............................................#
+    #.....................*........................#
+    #..................#######.............*.......#
+    #.....*.........................#########......#
+    #...#####..............................#.......#
+    #.........................*............#...*...#
+    #..............######..######..........#.......#
+    #.@.....................................#####..#
+    #######....####....##########.....######.......#
+    #######....####....##########.....######.......#
+    ################################################
+    """
+
+const T: f64 = 40
+
+fn color_de(c: u8) -> u32
+    if c == '#' => return game.rgb(52, 58, 92)
+    return 0
+
+fn main()
+    game.open(960, 540, "Plataformas · Lich")
+    var mapa = tilemap.from_text(NIVEL, T)
+    let inicio = mapa.find('@')
+    var jugador = physics.Body(x: (inicio % mapa.w) as f32 * T as f32, y: (inicio / mapa.w) as f32 * T as f32, w: 26, h: 34)
+    var fx = particles.System()
+    let salto = game.tone(520, 0.12, wave: 1)
+    let moneda = game.tone(990, 0.18, wave: 0, decay: 8)
+    var monedas = 0
+    var total = 0
+    for c in mapa.cells
+        if c == '*' => total += 1
+    var cam_x: f32 = jugador.x
+    var cam_y: f32 = jugador.y
+    var aparece = tween.Tween(0, 1, 0.8)
+
+    while game.running()
+        let dt = min(game.dt(), 0.033)
+        if game.key_pressed(game.KEY_F11) => game.toggle_fullscreen()
+        # --- entrada (teclado o mando)
+        var dir: f32 = 0
+        if game.key_down(game.KEY_LEFT) or game.key_down(game.KEY_A) => dir -= 1
+        if game.key_down(game.KEY_RIGHT) or game.key_down(game.KEY_D) => dir += 1
+        dir += game.pad_axis(0, game.AXIS_LX)
+        jugador.vx = physics.approach(jugador.vx, clamp(dir, -1, 1) * 320, 2400 * dt)
+        let quiere_saltar = game.key_pressed(game.KEY_SPACE) or game.key_pressed(game.KEY_UP) or game.pad_pressed(0, game.PAD_A)
+        # --- física con el mapa: mover en X y en Y por separado
+        jugador.vy = min(jugador.vy + 1500 * dt, 900)
+        jugador.x += jugador.vx * dt
+        if mapa.rect_hits(jugador.x, jugador.y, jugador.w, jugador.h)
+            jugador.x -= jugador.vx * dt
+            jugador.vx = 0
+        jugador.y += jugador.vy * dt
+        var en_suelo = false
+        if mapa.rect_hits(jugador.x, jugador.y, jugador.w, jugador.h)
+            jugador.y -= jugador.vy * dt
+            if jugador.vy > 0 => en_suelo = true
+            jugador.vy = 0
+        if quiere_saltar and en_suelo
+            jugador.vy = -620
+            salto.play(0.4)
+            fx.burst(jugador.center_x(), jugador.bottom(), 10, game.rgb(200, 200, 255), velocidad: 90, vida: 0.4)
+        # --- monedas
+        let cx = (jugador.center_x() / T as f32) as i64
+        let cy = (jugador.center_y() / T as f32) as i64
+        if mapa.get(cx, cy) == '*'
+            mapa.set(cx, cy, '.')
+            monedas += 1
+            moneda.play(0.5)
+            fx.burst((cx as f32 + 0.5) * T as f32, (cy as f32 + 0.5) * T as f32, 30, game.YELLOW, velocidad: 220)
+        fx.update(dt, gravedad: 500)
+        aparece.update(dt)
+        # --- cámara suave
+        cam_x += (jugador.center_x() - cam_x) * min(1.0, 6 * dt)
+        cam_y += (jugador.center_y() - cam_y) * min(1.0, 6 * dt)
+
+        # --- dibujo
+        game.clear(game.rgb(16, 18, 32))
+        game.camera_begin(cam_x, cam_y, 1.0 + 0.1 * aparece.value())
+        mapa.draw_colors(color_de)
+        for y in 0..mapa.h
+            for x in 0..mapa.w
+                if mapa.get(x, y) == '*'
+                    let bob = math.sin(game.time() * 4 + x as f64) * 4
+                    game.circle((x as f64 + 0.5) * T, (y as f64 + 0.5) * T + bob, 9, game.YELLOW)
+        fx.draw()
+        game.round_rect(jugador.x, jugador.y, jugador.w, jugador.h, 7, game.PINK)
+        let ojo: f64 = 16 if jugador.vx >= 0 else 6
+        game.circle(jugador.x + ojo, jugador.y + 11, 3, game.WHITE)
+        game.camera_end()
+        game.round_rect(14, 14, 230, 44, 10, game.rgba(0, 0, 0, 120))
+        game.text("★ {monedas} / {total}", 28, 22, 22, game.YELLOW)
+        if monedas == total => game.text_center("¡Nivel completado!", 480, 240, 44, game.WHITE)
+        game.text("{game.fps()} FPS", 890, 14, 14, game.GRAY)
+        game.present()
+    game.close()

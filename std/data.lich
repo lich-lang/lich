@@ -1,0 +1,318 @@
+## data — tablas de datos (como un DataFrame): cargar CSV, filtrar, ordenar,
+## agrupar, estadísticas y exportar.
+##
+##     use data
+##     let t = data.load_csv("ventas.csv")
+##     t.show(5)                                    // primeras 5 filas, bonitas
+##     let caras = t.where("precio", ">", "100")   // filtrar
+##     print(caras.sum("precio"), caras.mean("precio"))
+##     let por_ciudad = t.group_sum("ciudad", "precio")
+##     por_ciudad.sort_by("precio", true).show()
+##     t.save_csv("salida.csv")
+##
+## Todas las celdas se guardan como texto; las funciones numéricas las convierten
+## al vuelo. Las operaciones devuelven tablas NUEVAS: la original no cambia.
+
+use csv
+use stats
+use json
+
+class Table
+    columns: [str]
+    rows: [[str]]
+
+    ## Número de filas.
+    fn count(self) -> int => self.rows.len
+
+    ## Posición de una columna (falla con un mensaje claro si no existe).
+    fn col(self, name: str) -> int
+        let i = self.columns.index_of(name)
+        if i < 0
+            panic("la tabla no tiene la columna '$name' (columnas: {self.columns.join(", ")})")
+        return i
+
+    ## ¿Existe la columna?
+    fn has(self, name: str) -> bool => name in self.columns
+
+    ## Celda (fila, columna) como texto.
+    fn get(self, row: int, column: str) -> str => self.rows[row][self.col(column)]
+
+    ## Celda como número (0 si no es numérica).
+    fn num(self, row: int, column: str) -> f64
+        let v = self.get(row, column)
+        return v.to_float() if v.is_number() else 0.0
+
+    ## Cambia una celda.
+    fn set(self, row: int, column: str, value: str)
+        let c = self.col(column)
+        var r = self.rows[row]
+        r[c] = value
+
+    ## Añade una fila (debe tener tantas celdas como columnas).
+    fn add(self, cells: [str])
+        if cells.len != self.columns.len
+            panic("la fila tiene {cells.len} celdas pero la tabla tiene {self.columns.len} columnas")
+        self.rows.push(cells.clone())
+
+    ## Todos los valores de una columna como texto.
+    fn texts(self, column: str) -> [str]
+        let c = self.col(column)
+        var out: [str] = []
+        for r in self.rows
+            out.push(r[c])
+        return out
+
+    ## Todos los valores numéricos de una columna (ignora los que no son números).
+    fn numbers(self, column: str) -> [f64]
+        let c = self.col(column)
+        var out: [f64] = []
+        for r in self.rows
+            if r[c].is_number() => out.push(r[c].to_float())
+        return out
+
+    fn sum(self, column: str) -> f64 => stats.sum(self.numbers(column))
+    fn mean(self, column: str) -> f64 => stats.mean(self.numbers(column))
+    fn median(self, column: str) -> f64 => stats.median(self.numbers(column))
+    fn min(self, column: str) -> f64 => stats.min(self.numbers(column))
+    fn max(self, column: str) -> f64 => stats.max(self.numbers(column))
+    fn stdev(self, column: str) -> f64 => stats.stdev(self.numbers(column))
+
+    ## Valores distintos de una columna (en orden de aparición).
+    fn unique(self, column: str) -> [str]
+        let c = self.col(column)
+        var seen: {str: bool} = {}
+        var out: [str] = []
+        for r in self.rows
+            if not seen.has(r[c])
+                seen[r[c]] = true
+                out.push(r[c])
+        return out
+
+    ## Nueva tabla sólo con algunas columnas.
+    fn select(self, names: [str]) -> Table
+        var idx: [int] = []
+        for n in names
+            idx.push(self.col(n))
+        var t = Table(names.clone(), [])
+        for r in self.rows
+            var nr: [str] = []
+            for i in idx
+                nr.push(r[i])
+            t.rows.push(nr)
+        return t
+
+    ## Filas que cumplen  columna <op> valor.  op: = != > < >= <= contiene empieza
+    fn where(self, column: str, op: str, value: str) -> Table
+        let c = self.col(column)
+        var t = Table(self.columns.clone(), [])
+        let numeric = value.is_number()
+        let v = value.to_float() if numeric else 0.0
+        for r in self.rows
+            let cell = r[c]
+            var ok = false
+            if numeric and cell.is_number() and op in list(">", "<", ">=", "<=", "=", "!=")
+                let x = cell.to_float()
+                ok = (op == ">" and x > v) or (op == "<" and x < v) or (op == ">=" and x >= v) or \
+                     (op == "<=" and x <= v) or (op == "=" and x == v) or (op == "!=" and x != v)
+            elif op == "=" or op == "=="
+                ok = cell == value
+            elif op == "!="
+                ok = cell != value
+            elif op == "contiene" or op == "contains"
+                ok = cell.contains(value)
+            elif op == "empieza" or op == "starts"
+                ok = cell.starts_with(value)
+            elif op == ">"
+                ok = cell > value
+            elif op == "<"
+                ok = cell < value
+            if ok => t.rows.push(r.clone())
+        return t
+
+    ## Filas para las que la función devuelve true. La función recibe la fila como [str].
+    fn filter(self, keep: fn([str]) -> bool) -> Table
+        var t = Table(self.columns.clone(), [])
+        for r in self.rows
+            if keep(r) => t.rows.push(r.clone())
+        return t
+
+    ## Ordena por una columna (numérica si todos sus valores lo son).
+    fn sort_by(self, column: str, descending: bool = false) -> Table
+        let c = self.col(column)
+        var all_num = true
+        for r in self.rows
+            if not r[c].is_number() => all_num = false
+        var idx: [int] = []
+        for i in 0..self.rows.len
+            idx.push(i)
+        // ordenación por inserción estable (suficiente para tablas de miles de filas)
+        for i in 1..idx.len
+            let cur = idx[i]
+            var j = i - 1
+            while j >= 0 and _before(self.rows[cur][c], self.rows[idx[j]][c], all_num, descending)
+                idx[j + 1] = idx[j]
+                j -= 1
+            idx[j + 1] = cur
+        var t = Table(self.columns.clone(), [])
+        for i in idx
+            t.rows.push(self.rows[i].clone())
+        return t
+
+    ## Primeras n filas.
+    fn head(self, n: int = 5) -> Table
+        var t = Table(self.columns.clone(), [])
+        for i in 0..min(n, self.rows.len)
+            t.rows.push(self.rows[i].clone())
+        return t
+
+    ## Agrupa por una columna y suma otra:  ciudad | total
+    fn group_sum(self, by: str, column: str) -> Table => self._group(by, column, "sum")
+    ## Agrupa y cuenta filas por grupo.
+    fn group_count(self, by: str) -> Table => self._group(by, by, "count")
+    ## Agrupa y calcula la media de otra columna.
+    fn group_mean(self, by: str, column: str) -> Table => self._group(by, column, "mean")
+
+    fn _group(self, by: str, column: str, how: str) -> Table
+        let b = self.col(by)
+        let c = self.col(column)
+        var sums: {str: f64} = {}
+        var counts: {str: int} = {}
+        var order: [str] = []
+        for r in self.rows
+            let k = r[b]
+            if not counts.has(k)
+                order.push(k)
+                counts[k] = 0
+                sums[k] = 0.0
+            counts[k] = counts[k] + 1
+            if r[c].is_number() => sums[k] = sums[k] + r[c].to_float()
+        let name = "cuenta" if how == "count" else column
+        var t = Table(list(by, name), [])
+        for k in order
+            var v = sums[k]
+            if how == "count" => v = counts[k] as f64
+            if how == "mean" => v = sums[k] / counts[k]
+            t.rows.push(list(k, _fmt(v)))
+        return t
+
+    ## Añade una columna calculada a partir de cada fila.
+    fn with_column(self, name: str, make: fn([str]) -> str) -> Table
+        var cols = self.columns.clone()
+        cols.push(name)
+        var t = Table(cols, [])
+        for r in self.rows
+            var nr = r.clone()
+            nr.push(make(r))
+            t.rows.push(nr)
+        return t
+
+    ## Resumen estadístico de las columnas numéricas.
+    fn describe(self) -> Table
+        var t = Table(list("columna", "n", "media", "mín", "mediana", "máx", "desv"), [])
+        for name in self.columns
+            let xs = self.numbers(name)
+            if xs.len == 0 => continue
+            t.rows.push(list(name, xs.len.to_str(), _fmt(stats.mean(xs)), _fmt(stats.min(xs)),
+                             _fmt(stats.median(xs)), _fmt(stats.max(xs)), _fmt(stats.stdev(xs))))
+        return t
+
+    ## Texto con la tabla alineada en columnas.
+    fn to_text(self, max_rows: int = 20) -> str
+        var widths: [int] = []
+        for c in self.columns
+            widths.push(c.char_count())
+        let n = min(max_rows, self.rows.len)
+        for i in 0..n
+            for j in 0..self.columns.len
+                let w = self.rows[i][j].char_count()
+                if w > widths[j] => widths[j] = w
+        var out = ""
+        var sep = ""
+        for j in 0..self.columns.len
+            out += " " + self.columns[j].pad_right(widths[j]) + " │"
+            sep += "─".repeat(widths[j] + 2) + "┼"
+        out += "\n" + sep + "\n"
+        for i in 0..n
+            for j in 0..self.columns.len
+                let cell = self.rows[i][j]
+                let cellp = cell.pad_left(widths[j]) if cell.is_number() else cell.pad_right(widths[j])
+                out += " " + cellp + " │"
+            out += "\n"
+        if self.rows.len > n => out += " … {self.rows.len - n} filas más\n"
+        return out
+
+    ## Imprime la tabla.
+    fn show(self, max_rows: int = 20) => print(self.to_text(max_rows))
+
+    fn to_str(self) -> str => "Table({self.rows.len} filas × {self.columns.len} columnas)"
+
+    ## Texto CSV.
+    fn to_csv(self) -> str
+        var all: [[str]] = [self.columns]
+        for r in self.rows
+            all.push(r)
+        return csv.write(all)
+
+    ## Guarda en un archivo CSV.
+    fn save_csv(self, path: str) -> bool => lich_fs_write(path, self.to_csv())
+
+    ## Lista de objetos JSON (una por fila).
+    fn to_json(self) -> str
+        var arr = json.array()
+        for r in self.rows
+            var o = json.object()
+            for j in 0..self.columns.len
+                if r[j].is_number()
+                    o.set(self.columns[j], json.num(r[j].to_float()))
+                else
+                    o.set(self.columns[j], json.str(r[j]))
+            arr.push(o)
+        return arr.to_str()
+
+extern fn lich_fs_write(path: str, data: str) -> bool
+extern fn lich_fs_read(path: str) -> str
+
+fn _before(a: str, b: str, numeric: bool, desc: bool) -> bool
+    if numeric
+        return a.to_float() > b.to_float() if desc else a.to_float() < b.to_float()
+    return a > b if desc else a < b
+
+fn _fmt(v: f64) -> str
+    if v == v.round() and v.abs() < 1e15 => return (v as i64).to_str()
+    return "{v:.4}".trim_end().remove_suffix("0").remove_suffix("0")
+
+## Tabla vacía con estas columnas.
+fn table(columns: [str]) -> Table => Table(columns.clone(), [])
+
+## Tabla a partir de texto CSV (la primera fila son los nombres de columna).
+fn from_csv(text: str, sep: u8 = ',') -> Table
+    let rows = csv.parse(text, sep)
+    if rows.len == 0 => return Table([], [])
+    var t = Table(rows[0], [])
+    for i in 1..rows.len
+        if rows[i].len == t.columns.len => t.rows.push(rows[i])
+    return t
+
+## Carga un archivo CSV.
+fn load_csv(path: str, sep: u8 = ',') -> Table => from_csv(lich_fs_read(path), sep)
+
+test "tablas"
+    var t = table(list("nombre", "ciudad", "edad"))
+    t.add(list("Ana", "Lima", "31"))
+    t.add(list("Luis", "Quito", "25"))
+    t.add(list("Eva", "Lima", "40"))
+    assert_eq(t.count(), 3)
+    assert_eq(t.mean("edad"), 32.0)
+    assert_eq(t.where("ciudad", "=", "Lima").count(), 2)
+    assert_eq(t.where("edad", ">", "30").count(), 2)
+    assert_eq(t.sort_by("edad").get(0, "nombre"), "Luis")
+    assert_eq(t.sort_by("edad", true).get(0, "nombre"), "Eva")
+    let g = t.group_sum("ciudad", "edad")
+    assert_eq(g.get(0, "edad"), "71")
+    assert_eq(t.group_count("ciudad").get(1, "cuenta"), "1")
+    assert_eq(t.unique("ciudad").len, 2)
+    let t2 = from_csv(t.to_csv())
+    assert_eq(t2.count(), 3)
+    assert_eq(t2.get(2, "nombre"), "Eva")
+    let j = t.head(1).to_json()
+    assert(j.contains("\"Ana\""))

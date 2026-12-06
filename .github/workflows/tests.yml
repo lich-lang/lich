@@ -1,0 +1,31 @@
+# Ejecuta las pruebas de Lich en Windows (x64) y Linux en cada push y pull request.
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pruebas del lenguaje (Windows, juego incluido)
+        if: runner.os == 'Windows'
+        run: python compiler/lich.py run tools/run_tests.lich
+      - name: Ejemplos de la documentación (Windows)
+        if: runner.os == 'Windows'
+        run: python compiler/lich.py run tools/check_docs.lich
+      - name: Comprobación de tipos (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          for f in tests/*.lich examples/hola.lich; do python compiler/lich.py check "$f"; done
+          python compiler/lich.py run -q tests/funcional.lich

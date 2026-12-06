@@ -1,0 +1,154 @@
+# text — construcción eficiente de textos y utilidades de formato.
+#
+#   use text
+#   var b = text.Builder()
+#   for i in 0..1000 => b.add("{i},")
+#   let csv = b.done()                     # O(n): sin copias repetidas
+#
+#   print(text.table([["Nombre", "Edad"], ["Ana", "31"], ["Luis", "25"]]))
+
+extern fn lich_list_free(l: *[u8])
+extern fn lich_buf_add(b: *[u8], s: str)
+extern fn lich_buf_str(b: *[u8]) -> str
+
+## Acumula trozos de texto de forma eficiente (mucho más rápido que `s += ...` en bucles).
+struct Builder
+    data: [u8]
+
+    fn add(self, s: str) => lich_buf_add(&self.data, s)
+    ## Añade el texto y un salto de línea.
+    fn line(self, s: str)
+        lich_buf_add(&self.data, s)
+        lich_buf_add(&self.data, "\n")
+    fn len(self) -> i64 => self.data.len
+    fn is_empty(self) -> bool => self.data.len == 0
+    ## El texto acumulado (temporal: guárdalo en una variable si lo necesitas).
+    fn to_str(self) -> str => lich_buf_str(&self.data)
+    fn clear(self) => self.data.clear()
+    ## Devuelve el texto y libera el constructor.
+    fn done(self) -> str
+        let s = lich_buf_str(&self.data)
+        lich_list_free(&self.data)
+        return s
+
+## Une textos con un separador.
+fn join(xs: [str], sep: str) -> str => xs.join(sep)
+
+## Parte un texto en líneas de como mucho `width` caracteres (respetando palabras).
+fn wrap(s: str, width: i64) -> str
+    var b = Builder()
+    var col = 0
+    let words = s.words()
+    defer words.free()
+    for i, w in words
+        let n = w.char_count()
+        if col > 0 and col + 1 + n > width
+            b.add("\n")
+            col = 0
+        elif col > 0
+            b.add(" ")
+            col += 1
+        b.add(w)
+        col += n
+    return b.done()
+
+## Añade `prefix` al principio de cada línea.
+fn indent(s: str, prefix: str) -> str
+    var b = Builder()
+    let ls = s.lines()
+    defer ls.free()
+    for i, l in ls
+        if i > 0 => b.add("\n")
+        b.add(prefix)
+        b.add(l)
+    return b.done()
+
+## Tabla alineada con bordes. La primera fila es la cabecera.
+fn table(rows: [[str]]) -> str
+    var widths: [i64] = []
+    defer widths.free()
+    for r in rows
+        for i, cell in r
+            let n = cell.char_count()
+            if i >= widths.len
+                widths.push(n)
+            elif n > widths[i]
+                widths[i] = n
+    var b = Builder()
+    b.line(_sep_line(widths, "┌", "┬", "┐"))
+    for ri, r in rows
+        b.add("│")
+        for i in 0..widths.len
+            let cell = r[i] if i < r.len else ""
+            b.add(" {cell.pad_right(widths[i])} │")
+        b.add("\n")
+        if ri == 0 and rows.len > 1 => b.line(_sep_line(widths, "├", "┼", "┤"))
+    b.add(_sep_line(widths, "└", "┴", "┘"))
+    return b.done()
+
+fn _sep_line(widths: [i64], left: str, mid: str, right: str) -> str
+    var b = Builder()
+    b.add(left)
+    for i, w in widths
+        if i > 0 => b.add(mid)
+        b.add("─" * (w + 2))
+    b.add(right)
+    return b.done()
+## "1234567" -> "1.234.567"
+fn thousands(n: i64, sep: str = ".") -> str
+    let neg = n < 0
+    let digits = (n.abs()).to_str()
+    var b = Builder()
+    if neg => b.add("-")
+    for i, c in digits
+        if i > 0 and (digits.len - i) % 3 == 0 => b.add(sep)
+        b.add(chr(c as i64))
+    return b.done()
+
+## Tamaño legible: 1536 -> "1.5 KB"
+fn bytes_size(n: i64) -> str
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    defer units.free()
+    var v = n as f64
+    var u = 0
+    while v >= 1024 and u < 4
+        v /= 1024
+        u += 1
+    if u == 0 => return "{n} B"
+    return "{v:.1} {units[u]}"
+
+## Duración legible: 3725.4 -> "1h 2m 5s"
+fn duration(seconds: f64) -> str
+    var s = seconds as i64
+    if s < 60 => return "{seconds:.1}s"
+    let h = s / 3600
+    let m = (s % 3600) / 60
+    s = s % 60
+    if h > 0 => return "{h}h {m}m {s}s"
+    return "{m}m {s}s"
+
+## Similitud entre textos (distancia de Levenshtein).
+fn distance(a: str, b: str) -> i64
+    var prev: [i64] = []
+    var cur: [i64] = []
+    defer prev.free()
+    defer cur.free()
+    for j in 0..=b.len => prev.push(j)
+    for i in 1..=a.len
+        cur.clear()
+        cur.push(i)
+        for j in 1..=b.len
+            let cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur.push(min(min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost))
+        for j in 0..=b.len => prev[j] = cur[j]
+    return prev[b.len]
+
+test "builder y utilidades"
+    var b = Builder()
+    b.add("a")
+    b.add("b")
+    assert_eq(b.done(), "ab")
+    assert_eq(thousands(1234567), "1.234.567")
+    assert_eq(bytes_size(1536), "1.5 KB")
+    assert_eq(distance("gato", "pato"), 1)
+    assert_eq(wrap("uno dos tres cuatro", 8), "uno dos\ntres\ncuatro")

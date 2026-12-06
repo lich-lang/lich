@@ -1,0 +1,57 @@
+# tween — funciones de suavizado (easing) para animar valores.
+#
+#   use tween
+#   var t: f64 = 0
+#   # en el bucle:
+#   t = min(t + dt / 0.8, 1.0)                    # de 0 a 1 en 0.8 s
+#   let x = tween.lerp(100, 500, tween.out_back(t))
+
+use math
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 => a + (b - a) * t
+fn linear(t: f64) -> f64 => t
+fn in_quad(t: f64) -> f64 => t * t
+fn out_quad(t: f64) -> f64 => t * (2 - t)
+fn in_out_quad(t: f64) -> f64 => 2 * t * t if t < 0.5 else -1 + (4 - 2 * t) * t
+fn in_cubic(t: f64) -> f64 => t * t * t
+fn out_cubic(t: f64) -> f64 => 1 - (1 - t) ** 3
+fn in_out_cubic(t: f64) -> f64 => 4 * t * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
+fn out_sine(t: f64) -> f64 => math.sin(t * math.PI / 2)
+fn in_out_sine(t: f64) -> f64 => -(math.cos(math.PI * t) - 1) / 2
+fn out_back(t: f64) -> f64
+    let c1 = 1.70158
+    let c3 = c1 + 1
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+fn out_elastic(t: f64) -> f64
+    if t == 0 or t == 1 => return t
+    return 2.0 ** (-10 * t) * math.sin((t * 10 - 0.75) * (2 * math.PI) / 3) + 1
+fn out_bounce(t: f64) -> f64
+    let n1 = 7.5625
+    let d1 = 2.75
+    if t < 1 / d1 => return n1 * t * t
+    if t < 2 / d1
+        let u = t - 1.5 / d1
+        return n1 * u * u + 0.75
+    if t < 2.5 / d1
+        let u = t - 2.25 / d1
+        return n1 * u * u + 0.9375
+    let u = t - 2.625 / d1
+    return n1 * u * u + 0.984375
+
+## Un valor que se anima solo de `desde` a `hasta` en `duracion` segundos.
+struct Tween
+    desde: f64
+    hasta: f64
+    duracion: f64 = 1
+    t: f64
+
+    fn update(self, dt: f64) => self.t = min(self.t + dt, self.duracion)
+    fn value(self) -> f64 => lerp(self.desde, self.hasta, out_cubic(self.t / self.duracion))
+    fn done(self) -> bool => self.t >= self.duracion
+    fn restart(self) => self.t = 0
+
+test "easing"
+    assert(out_quad(1) == 1 and out_bounce(1) > 0.99 and abs(out_back(0)) < 0.0001)
+    var tw = Tween(0, 10, 2)
+    tw.update(2)
+    assert(tw.done() and tw.value() == 10)

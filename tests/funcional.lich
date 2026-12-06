@@ -1,0 +1,27 @@
+fn area(ancho: f64, alto: f64 = 1, escala: f64 = 1) -> f64 => ancho * alto * escala
+
+struct Item
+    nombre: str
+    precio: f64
+
+fn main()
+    print(area(3), area(3, 2), area(3, escala: 10), area(alto: 4, ancho: 2))
+    let nums = [5, 3, 8, 1, 9, 2]
+    let pares = nums.filter(fn(x) => x % 2 == 0)
+    let dobles = nums.map(fn(x) => x * 2)
+    let textos = nums.map(fn(x) => "n{x}")
+    print(pares, dobles, textos, nums.sum(), nums.min(), nums.max())
+    print(nums.any(fn(x) => x > 8), nums.all(fn(x) => x > 0), nums.count(fn(x) => x > 4), nums.find(fn(x) => x == 8))
+    var items = [Item("pan", 1.5), Item("queso", 7.25), Item("leche", 0.99)]
+    items.sort_by(fn(a, b) => a.precio < b.precio)
+    print(items.map(fn(i) => i.nombre))
+    items.each(fn(i) => print("  {i.nombre:<6} {i.precio:.2}"))
+    let s = "  hola Mundo lich  "
+    print(s.words(), "ana".capitalize(), "abc".reverse(), "añb".reverse(), "banana".count("a"), "x".pad_left(4, "."), "[{"y".center(5)}]")
+    print("añbc".chars(), "añbc".char_count(), "123".is_digit(), "foo.lich".remove_suffix(".lich"), "a/b/c".last_find("/"))
+    let x = -7.5
+    print(x.abs(), x.floor(), 16.0.sqrt(), 2.pow(10), (-3).abs(), 15.clamp(0, 10), 7.max(9), x.to_int())
+    assert_eq(nums.len, 6)
+    assert_eq("ab" + "c", "abc")
+    assert_eq(area(2), 2.0)
+    print("ok")

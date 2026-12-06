@@ -1,0 +1,110 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Lich",
+  "scopeName": "source.lich",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#generics" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#calls" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.documentation.lich", "match": "##.*$" },
+        { "name": "comment.line.number-sign.lich", "match": "#.*$" },
+        { "name": "comment.line.double-slash.lich", "match": "//.*$" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.triple.lich", "begin": "\"\"\"", "end": "\"\"\"", "patterns": [{ "include": "#escapes" }, { "include": "#interp" }, { "include": "#dollar" }] },
+        { "name": "string.quoted.raw.lich", "begin": "\\br\"", "end": "\"" },
+        { "name": "string.quoted.double.lich", "begin": "\"", "end": "\"", "patterns": [{ "include": "#escapes" }, { "include": "#interp" }, { "include": "#dollar" }] },
+        { "name": "constant.character.lich", "match": "'(\\\\.|[^'])'" }
+      ]
+    },
+    "escapes": { "name": "constant.character.escape.lich", "match": "\\\\(n|t|r|0|e|a|b|\\$|\\\\|\"|'|\\{|\\}|x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]+\\})|\\{\\{|\\}\\}" },
+    "interp": {
+      "name": "meta.interpolation.lich",
+      "begin": "\\{(?=[A-Za-z0-9_(\\[\\-'.!\"\\u00C0-\\uFFFF])", "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.lich" } },
+      "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.lich" } },
+      "contentName": "source.lich.embedded",
+      "patterns": [{ "include": "$self" }]
+    },
+    "dollar": {
+      "patterns": [
+        {
+          "name": "meta.interpolation.dollar.lich",
+          "begin": "\\$\\(", "end": "\\)",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.lich" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.lich" } },
+          "patterns": [{ "include": "$self" }]
+        },
+        { "name": "variable.other.interpolated.lich", "match": "\\$[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*" }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        { "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.function.lich" }, "2": { "name": "entity.name.function.lich" } } },
+        { "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)(?:\\s+(is|extends)\\s+)?", "captures": { "1": { "name": "storage.type.class.lich" }, "2": { "name": "entity.name.type.class.lich" }, "3": { "name": "storage.modifier.extends.lich" } } },
+        { "match": "\\b(interface)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.interface.lich" }, "2": { "name": "entity.name.type.interface.lich" } } },
+        { "match": "\\b(struct|enum)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.lich" }, "2": { "name": "entity.name.type.lich" } } },
+        { "match": "^\\s*(init|deinit)\\s*(?=\\()", "captures": { "1": { "name": "entity.name.function.constructor.lich" } } },
+        { "match": "\\b(op)\\s*([+\\-*/%<]|==)", "captures": { "1": { "name": "storage.type.function.lich" }, "2": { "name": "keyword.operator.lich" } } },
+        { "match": "\\b(let|var|const|auto)\\s+([A-Za-z_][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.lich" }, "2": { "name": "variable.other.lich" } } },
+        { "match": "^\\s*(test|bench)\\s+(?=\")", "captures": { "1": { "name": "keyword.other.test.lich" } } },
+        { "match": "^\\s*(type)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=", "captures": { "1": { "name": "storage.type.lich" }, "2": { "name": "entity.name.type.lich" } } }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.lich", "match": "\\b(if|elif|else|while|for|in|loop|break|continue|return|match|defer|by|every|after|repeat|swap|then)\\b" },
+        { "name": "keyword.other.lich", "match": "\\b(use|from|as|new|sizeof|extern|link|cinclude|csource|tweak|is|implements|extends)\\b" },
+        { "name": "storage.modifier.lich", "match": "\\b(pub|private|priv|inline|noinline|hot|cold|unchecked|export)\\b" },
+        { "name": "keyword.operator.word.lich", "match": "\\b(and|or|not)\\b" },
+        { "name": "constant.language.lich", "match": "\\b(true|false|nil)\\b" },
+        { "name": "variable.language.self.lich", "match": "\\b(self|super)\\b" },
+        { "name": "support.function.builtin.lich", "match": "\\b(print|write|eprint|assert|assert_eq|todo|panic|min|max|abs|clamp|free|len|chr|dbg|list|map)\\b(?=\\s*\\()" }
+      ]
+    },
+    "generics": {
+      "match": "\\b(List|Map|Array|Ptr)(?=\\s*<)",
+      "name": "support.type.collection.lich"
+    },
+    "types": {
+      "patterns": [
+        { "name": "storage.type.primitive.lich", "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|int|uint|float|byte|bool|str|cstr|void|usize|isize)\\b" },
+        { "name": "entity.name.type.lich", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.lich", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.binary.lich", "match": "\\b0[bB][01_]+\\b" },
+        { "name": "constant.numeric.unit.lich", "match": "\\b[0-9][0-9_]*(\\.[0-9]+)?(ms|min|s|h|deg|rad|kb|mb|gb)\\b|\\b[0-9][0-9_]*(\\.[0-9]+)?%" },
+        { "name": "constant.numeric.float.lich", "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9]+)?\\b" },
+        { "name": "constant.numeric.integer.lich", "match": "\\b[0-9][0-9_]*\\b" }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        { "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=\\()", "captures": { "1": { "name": "entity.name.function.call.lich" } } }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        { "name": "keyword.operator.arrow.lich", "match": "->|=>|\\|>" },
+        { "name": "storage.modifier.attribute.lich", "match": "@(inline|noinline|hot|cold|unchecked|export)\\b" },
+        { "name": "keyword.operator.range.lich", "match": "\\.\\.=?" },
+        { "name": "keyword.operator.lich", "match": "\\*\\*|==|!=|<=|>=|<<|>>|[+\\-*/%<>=&|^~]" }
+      ]
+    }
+  }
+}

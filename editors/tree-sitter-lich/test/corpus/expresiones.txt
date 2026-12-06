@@ -1,0 +1,147 @@
+==================
+Interpolación en textos
+==================
+
+fn main()
+    print("hola {nombre:.2} $jugador.vida $(a + b) {{llave}} \n")
+    print("{")
+    print("{"abc"[0]}")
+    let r = r"C:\ruta\{sin}"
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters)
+    (block
+      (expression_statement
+        (call
+          (identifier)
+          (arguments
+            (string
+              (string_start)
+              (string_content)
+              (interpolation
+                (identifier)
+                (format_specifier))
+              (string_content)
+              (dollar_interpolation
+                (dollar_path))
+              (string_content)
+              (dollar_interpolation
+                (binary_expression
+                  (identifier)
+                  (identifier)))
+              (string_content
+                (escape_interpolation)
+                (escape_interpolation)
+                (escape_sequence))
+              (string_end)))))
+      (expression_statement
+        (call
+          (identifier)
+          (arguments
+            (string
+              (string_start)
+              (string_content)
+              (string_end)))))
+      (expression_statement
+        (call
+          (identifier)
+          (arguments
+            (string
+              (string_start)
+              (interpolation
+                (index
+                  (string
+                    (string_start)
+                    (string_content)
+                    (string_end))
+                  (integer)))
+              (string_end)))))
+      (variable_declaration
+        (identifier)
+        (string
+          (string_start)
+          (string_content)
+          (string_end))))))
+
+==================
+Operadores modernos
+==================
+
+fn main()
+    let n = jugador?.arma?.nombre ?? "ninguna"
+    let d = datos then limpiar then guardar
+    let f = fn(x: int) => x * 2
+    let m = map("a" => 1)
+    let v = from_json(List<int>, texto)
+    let c = x as f32
+    let k = .Rojo
+
+---
+
+(source_file
+  (function_definition
+    (identifier)
+    (parameters)
+    (block
+      (variable_declaration
+        (identifier)
+        (binary_expression
+          (safe_access
+            (safe_access
+              (identifier)
+              (field_identifier))
+            (field_identifier))
+          (string
+            (string_start)
+            (string_content)
+            (string_end))))
+      (variable_declaration
+        (identifier)
+        (pipe_expression
+          (pipe_expression
+            (identifier)
+            (identifier))
+          (identifier)))
+      (variable_declaration
+        (identifier)
+        (lambda
+          (parameters
+            (parameter
+              (identifier)
+              (type_identifier)))
+          (binary_expression
+            (identifier)
+            (integer))))
+      (variable_declaration
+        (identifier)
+        (call
+          (identifier)
+          (arguments
+            (arrow_pair
+              (string
+                (string_start)
+                (string_content)
+                (string_end))
+              (integer)))))
+      (variable_declaration
+        (identifier)
+        (call
+          (identifier)
+          (arguments
+            (generic_type
+              (type_identifier)
+              (type_identifier))
+            (identifier))))
+      (variable_declaration
+        (identifier)
+        (cast
+          (identifier)
+          (type_identifier)))
+      (variable_declaration
+        (identifier)
+        (enum_shorthand
+          (identifier))))))

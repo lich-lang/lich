@@ -1,0 +1,173 @@
+# raylib — integración con la biblioteca raylib (https://www.raylib.com)
+#
+# Para juegos multiplataforma (Windows, Linux, macOS, Android, Web) con
+# audio, modelos 3D, shaders y más. Necesita raylib instalada:
+#   Windows (MSYS2):  pacman -S mingw-w64-ucrt-x86_64-raylib
+#   Linux:            sudo apt install libraylib-dev
+#   macOS:            brew install raylib
+#
+#   use raylib as rl
+#   fn main()
+#       rl.InitWindow(800, 450, "Hola raylib")
+#       rl.SetTargetFPS(60)
+#       while not rl.WindowShouldClose()
+#           rl.BeginDrawing()
+#           rl.ClearBackground(rl.RAYWHITE)
+#           rl.DrawText("¡Hola desde Lich!", 190, 200, 20, rl.DARKGRAY)
+#           rl.EndDrawing()
+#       rl.CloseWindow()
+
+cinclude "raylib.h"
+link "raylib"
+link "opengl32"
+link "gdi32"
+link "winmm"
+
+extern struct Color
+    r: u8
+    g: u8
+    b: u8
+    a: u8
+
+extern struct Vector2
+    x: f32
+    y: f32
+
+extern struct Vector3
+    x: f32
+    y: f32
+    z: f32
+
+extern struct Rectangle
+    x: f32
+    y: f32
+    width: f32
+    height: f32
+
+extern struct Texture2D
+    id: u32
+    width: i32
+    height: i32
+    mipmaps: i32
+    format: i32
+
+extern struct Camera2D
+    offset: Vector2
+    target: Vector2
+    rotation: f32
+    zoom: f32
+
+extern struct Camera3D
+    position: Vector3
+    target: Vector3
+    up: Vector3
+    fovy: f32
+    projection: i32
+
+extern struct Sound
+extern struct Music
+
+const LIGHTGRAY = Color(200, 200, 200, 255)
+const GRAY = Color(130, 130, 130, 255)
+const DARKGRAY = Color(80, 80, 80, 255)
+const YELLOW = Color(253, 249, 0, 255)
+const GOLD = Color(255, 203, 0, 255)
+const ORANGE = Color(255, 161, 0, 255)
+const RED = Color(230, 41, 55, 255)
+const GREEN = Color(0, 228, 48, 255)
+const BLUE = Color(0, 121, 241, 255)
+const PURPLE = Color(200, 122, 255, 255)
+const WHITE = Color(255, 255, 255, 255)
+const BLACK = Color(0, 0, 0, 255)
+const RAYWHITE = Color(245, 245, 245, 255)
+
+const KEY_SPACE = 32
+const KEY_ENTER = 257
+const KEY_ESCAPE = 256
+const KEY_RIGHT = 262
+const KEY_LEFT = 263
+const KEY_DOWN = 264
+const KEY_UP = 265
+const KEY_A = 65
+const KEY_D = 68
+const KEY_S = 83
+const KEY_W = 87
+const MOUSE_BUTTON_LEFT = 0
+const MOUSE_BUTTON_RIGHT = 1
+
+# ventana y tiempo
+extern fn InitWindow(w: i32, h: i32, title: cstr)
+extern fn CloseWindow()
+extern fn WindowShouldClose() -> bool
+extern fn SetTargetFPS(fps: i32)
+extern fn GetFrameTime() -> f32
+extern fn GetTime() -> f64
+extern fn GetFPS() -> i32
+extern fn GetScreenWidth() -> i32
+extern fn GetScreenHeight() -> i32
+extern fn ToggleFullscreen()
+extern fn SetConfigFlags(flags: u32)
+
+# dibujo
+extern fn BeginDrawing()
+extern fn EndDrawing()
+extern fn ClearBackground(c: Color)
+extern fn BeginMode2D(cam: Camera2D)
+extern fn EndMode2D()
+extern fn BeginMode3D(cam: Camera3D)
+extern fn EndMode3D()
+extern fn DrawPixel(x: i32, y: i32, c: Color)
+extern fn DrawLine(x1: i32, y1: i32, x2: i32, y2: i32, c: Color)
+extern fn DrawLineEx(a: Vector2, b: Vector2, thick: f32, c: Color)
+extern fn DrawCircle(x: i32, y: i32, r: f32, c: Color)
+extern fn DrawCircleV(center: Vector2, r: f32, c: Color)
+extern fn DrawRectangle(x: i32, y: i32, w: i32, h: i32, c: Color)
+extern fn DrawRectangleRec(r: Rectangle, c: Color)
+extern fn DrawRectangleLines(x: i32, y: i32, w: i32, h: i32, c: Color)
+extern fn DrawRectangleRounded(r: Rectangle, roundness: f32, segments: i32, c: Color)
+extern fn DrawTriangle(a: Vector2, b: Vector2, c3: Vector2, c: Color)
+extern fn DrawText(text: cstr, x: i32, y: i32, size: i32, c: Color)
+extern fn MeasureText(text: cstr, size: i32) -> i32
+extern fn DrawFPS(x: i32, y: i32)
+extern fn DrawCube(pos: Vector3, w: f32, h: f32, l: f32, c: Color)
+extern fn DrawCubeWires(pos: Vector3, w: f32, h: f32, l: f32, c: Color)
+extern fn DrawSphere(pos: Vector3, r: f32, c: Color)
+extern fn DrawPlane(pos: Vector3, size: Vector2, c: Color)
+extern fn DrawGrid(slices: i32, spacing: f32)
+
+# texturas
+extern fn LoadTexture(path: cstr) -> Texture2D
+extern fn UnloadTexture(t: Texture2D)
+extern fn DrawTexture(t: Texture2D, x: i32, y: i32, tint: Color)
+extern fn DrawTextureEx(t: Texture2D, pos: Vector2, rot: f32, scale: f32, tint: Color)
+extern fn DrawTextureRec(t: Texture2D, src: Rectangle, pos: Vector2, tint: Color)
+
+# entrada
+extern fn IsKeyDown(k: i32) -> bool
+extern fn IsKeyPressed(k: i32) -> bool
+extern fn IsKeyReleased(k: i32) -> bool
+extern fn GetCharPressed() -> i32
+extern fn IsMouseButtonDown(b: i32) -> bool
+extern fn IsMouseButtonPressed(b: i32) -> bool
+extern fn GetMousePosition() -> Vector2
+extern fn GetMouseWheelMove() -> f32
+
+# audio
+extern fn InitAudioDevice()
+extern fn CloseAudioDevice()
+extern fn LoadSound(path: cstr) -> Sound
+extern fn PlaySound(s: Sound)
+extern fn UnloadSound(s: Sound)
+extern fn LoadMusicStream(path: cstr) -> Music
+extern fn PlayMusicStream(m: Music)
+extern fn UpdateMusicStream(m: Music)
+extern fn UnloadMusicStream(m: Music)
+
+# colisiones
+extern fn CheckCollisionRecs(a: Rectangle, b: Rectangle) -> bool
+extern fn CheckCollisionCircles(c1: Vector2, r1: f32, c2: Vector2, r2: f32) -> bool
+extern fn CheckCollisionPointRec(p: Vector2, r: Rectangle) -> bool
+
+fn v2(x: f32, y: f32) -> Vector2 => Vector2(x, y)
+fn v3(x: f32, y: f32, z: f32) -> Vector3 => Vector3(x, y, z)
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rectangle => Rectangle(x, y, w, h)

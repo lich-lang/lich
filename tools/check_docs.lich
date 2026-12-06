@@ -1,0 +1,55 @@
+// Comprueba que los ejemplos de la documentación compilan (escrito en Lich).
+//
+//   lich run tools/check_docs.lich               (todos los capítulos)
+//   lich run tools/check_docs.lich -- 28 37      (sólo esos capítulos)
+//
+// Los bloques ```lich ejercicio (incompletos a propósito) y ```lich fragmento (necesitan
+// archivos o el resto de un proyecto) se resaltan igual pero no se comprueban.
+// Cada bloque ```lich que contiene `fn main` se guarda en un archivo temporal y se
+// pasa por `lich check`: la documentación nunca enseña código que no funciona.
+use fs
+use os
+use path
+use process
+
+fn main()
+    os.set_env("NO_COLOR", "1")
+    os.set_env("PYTHONIOENCODING", "utf-8")
+    let solo = os.args()[1..]
+    let docs = path.join(path.cwd(), "docs")
+    let tmp = path.join(os.env("TEMP") if os.env("TEMP") != "" else "/tmp", "lich-docs")
+    fs.mkdir(tmp)
+    let py = os.env("LICH_PYTHON") if os.env("LICH_PYTHON") != "" else "python"
+    let lich = "\"" + py + "\" \"" + path.join(path.join(path.cwd(), "compiler"), "lich.py") + "\" --no-color check "
+    var bien = 0
+    var mal = 0
+    var archivos = fs.list(docs)
+    archivos.sort()
+    for f in archivos
+        if not f.ends_with(".md") or f.len < 3 or not f[0..2].is_digit() => continue
+        if solo.len > 0 and f[0..2] not in solo => continue
+        let lineas = fs.read(path.join(docs, f)).replace("\r\n", "\n").lines()
+        var i = 0
+        var n = 0
+        while i < lineas.len
+            if lineas[i].trim() == "```lich"
+                let inicio = i + 1
+                var bloque: List<str> = list()
+                i += 1
+                while i < lineas.len and not lineas[i].starts_with("```")
+                    bloque.push(lineas[i])
+                    i += 1
+                let codigo = bloque.join("\n")
+                if codigo.contains("fn main")
+                    n += 1
+                    let ruta = path.join(tmp, f[0..2] + "_$n.lich")
+                    fs.write(ruta, codigo + "\n")
+                    let r = process.run(lich + "\"" + ruta + "\" 2>&1")
+                    if r.ok()
+                        bien += 1
+                    else
+                        mal += 1
+                        print("  ✗ $f:$inicio\n$(r.output)")
+            i += 1
+    print("\n  $bien ejemplos correctos, $mal con errores")
+    os.exit(1 if mal > 0 else 0)

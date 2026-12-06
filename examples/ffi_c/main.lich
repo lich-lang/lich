@@ -1,0 +1,21 @@
+# Llamar código C desde Lich: sin envoltorios, sin coste extra.
+csource "mi_lib.c"        # se compila junto al programa
+
+extern fn factorial_c(n: i64) -> i64
+extern fn printf(fmt: cstr, ...) -> i32
+extern fn invertir(datos: *i32, n: i64)
+
+# un struct con la misma forma que el de C
+extern struct Punto
+    x: f32
+    y: f32
+
+extern fn distancia2(a: Punto, b: Punto) -> f32
+
+fn main()
+    print("10! calculado en C =", factorial_c(10))
+    printf("printf de C: %d + %d = %d\n", 2, 3, 5)
+    var nums: [i32] = [1, 2, 3, 4, 5]
+    invertir(nums.ptr, nums.len)
+    print("invertida en C:", nums)
+    print("distancia² =", distancia2(Punto(0, 0), Punto(3, 4)))

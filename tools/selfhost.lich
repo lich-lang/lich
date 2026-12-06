@@ -1,0 +1,46 @@
+// Verifica el autoalojamiento: el lexer escrito en Lich (compiler/lich) debe dar
+// EXACTAMENTE los mismos tokens que el de Python (compiler/lichc) en todos los .lich.
+//
+//   lich run tools/selfhost.lich
+use fs
+use os
+use path
+use process
+
+fn main()
+    os.set_env("NO_COLOR", "1")
+    os.set_env("PYTHONIOENCODING", "utf-8")
+    let raiz = path.cwd()
+    let py = os.env("LICH_PYTHON") if os.env("LICH_PYTHON") != "" else "python"
+    let lich = "\"" + py + "\" \"" + path.join(path.join(raiz, "compiler"), "lich.py") + "\""
+    let tmp = path.join(os.env("TEMP") if os.env("TEMP") != "" else "/tmp", "lichc-selfhost" + (".exe" if os.is_windows() else ""))
+    print("  Compilando el lexer escrito en Lich…")
+    let b = process.run(lich + " build \"" + path.join(path.join(path.join(raiz, "compiler"), "lich"), "main.lich") + "\" --release -o \"$tmp\" 2>&1")
+    if not b.ok()
+        print(b.output)
+        os.exit(1)
+    var archivos: List<str> = list()
+    for carpeta in list("std", "tests", "examples", "tools", "compiler")
+        for f in fs.walk(path.join(raiz, carpeta), "*.lich")
+            archivos.push(f)
+    var iguales = 0
+    var distintos = 0
+    for f in archivos
+        let a = process.run(lich + " tokens --canon \"" + f + "\" 2>&1").output.replace("\r\n", "\n").trim()
+        let n = process.run("\"" + tmp + "\" tokens \"" + f + "\" 2>&1").output.replace("\r\n", "\n").trim()
+        // si los dos detectan un error, basta con que sea el mismo mensaje
+        let mismo_error = a.starts_with("error") and n.starts_with("error") and
+                          a.contains(n[n.last_find(": ") + 2..])
+        if a == n or mismo_error
+            iguales += 1
+        else
+            distintos += 1
+            let la = a.lines()
+            let ln = n.lines()
+            var k = 0
+            while k < la.len and k < ln.len and la[k] == ln[k] => k += 1
+            print("  ✗ " + f[raiz.len + 1..])
+            print("      python: " + (la[k] if k < la.len else "(fin)"))
+            print("      lich:  " + (ln[k] if k < ln.len else "(fin)"))
+    print("\n  $iguales archivos idénticos, $distintos distintos (de $(archivos.len))")
+    os.exit(1 if distintos > 0 else 0)

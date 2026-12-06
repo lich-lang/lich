@@ -1,0 +1,417 @@
+# web — servidor HTTP, rutas, JSON y cliente HTTP.
+#
+#   use web
+#
+#   fn inicio(req: web.Request) -> web.Response
+#       return web.html("<h1>Hola</h1>")
+#
+#   fn main()
+#       var app = web.App()
+#       app.get("/", inicio)
+#       app.get("/usuarios/:id", ver_usuario)     # req.param("id")
+#       app.static_dir("/public", "public")
+#       app.listen(8080)
+use fs
+use time
+use json as jsonlib
+use thread
+
+csource "lich_net.c"
+link "ws2_32"
+
+extern fn lich_net_listen(port: i64) -> i64
+extern fn lich_net_accept(srv: i64) -> i64
+extern fn lich_net_connect(host: str, port: i64) -> i64
+extern fn lich_net_recv_http(fd: i64) -> str
+extern fn lich_net_recv_all(fd: i64) -> str
+extern fn lich_net_send(fd: i64, data: str) -> bool
+extern fn lich_net_close(fd: i64)
+extern fn lich_str_drop(s: *str)
+extern fn lich_io_flush()
+extern fn lich_str_from_byte(c: u8) -> str
+
+# ------------------------------------------------------------ petición / respuesta
+struct Request
+    method: str
+    path: str
+    query_string: str
+    body: str
+    headers: {str: str}
+    query: {str: str}
+    params: {str: str}
+
+    ## Valor de una cabecera (sin distinguir mayúsculas).
+    fn header(self, name: str) -> str => self.headers.get(name.lower(), "")
+    ## Parámetro ?clave=valor de la URL, o un valor por defecto.
+    fn query_or(self, name: str, default: str) -> str => self.query.get(name, default)
+    ## Parámetro de ruta, p. ej. ":id" en "/usuarios/:id".
+    fn param(self, name: str) -> str => self.params.get(name, "")
+    ## Campos de un formulario enviado por POST (application/x-www-form-urlencoded).
+    fn form(self) -> {str: str} => parse_query(self.body)
+    ## El cuerpo interpretado como JSON.
+    fn json(self) -> jsonlib.Value => jsonlib.parse(self.body)
+    ## Valor de una cookie ("" si no existe).
+    fn cookie(self, name: str) -> str
+        let all = self.header("cookie")
+        let parts = all.split(";")
+        defer parts.free()
+        for p in parts
+            let kv = p.trim()
+            let eq = kv.find("=")
+            if eq > 0 and kv[0..eq] == name => return kv[eq + 1..]
+        return ""
+
+struct Response
+    status: i64 = 200
+    content_type: str = "text/plain; charset=utf-8"
+    body: str
+    headers: str
+
+    ## Añade una cabecera.
+    fn header(self, name: str, value: str) => self.headers = self.headers + "{name}: {value}\r\n"
+    ## Guarda una cookie en el navegador (max_age en segundos; 0 = hasta cerrar el navegador).
+    fn cookie(self, name: str, value: str, max_age: i64 = 0)
+        var c = "Set-Cookie: {name}={value}; Path=/; HttpOnly; SameSite=Lax"
+        if max_age > 0 => c += "; Max-Age={max_age}"
+        self.headers = self.headers + c + "\r\n"
+
+fn text(s: str) -> Response => Response(body: s)
+fn html(s: str) -> Response => Response(content_type: "text/html; charset=utf-8", body: s)
+fn json(s: str) -> Response => Response(content_type: "application/json; charset=utf-8", body: s)
+fn status(code: i64, msg: str) -> Response => Response(status: code, body: msg)
+fn redirect(to: str) -> Response => Response(status: 302, headers: "Location: {to}\r\n")
+fn not_found() -> Response
+    return Response(status: 404, content_type: "text/html; charset=utf-8",
+                    body: "<h1>404</h1><p>No encontrado</p>")
+
+type Handler = fn(Request) -> Response
+
+struct Route
+    method: str
+    pattern: str
+    handler: Handler
+
+struct StaticDir
+    prefix: str
+    dir: str
+
+# ------------------------------------------------------------ aplicación
+struct App
+    routes: [Route]
+    statics: [StaticDir]
+    quiet: bool = false
+    cors: bool = false        # true = permite peticiones desde otros dominios (APIs)
+
+    fn get(self, pattern: str, h: Handler) => self.routes.push(Route("GET", pattern, h))
+    fn post(self, pattern: str, h: Handler) => self.routes.push(Route("POST", pattern, h))
+    fn put(self, pattern: str, h: Handler) => self.routes.push(Route("PUT", pattern, h))
+    fn delete(self, pattern: str, h: Handler) => self.routes.push(Route("DELETE", pattern, h))
+    ## Sirve los archivos de `dir` bajo la URL `prefix`.
+    fn static_dir(self, prefix: str, dir: str) => self.statics.push(StaticDir(prefix, dir))
+
+    ## Resuelve una petición (lo usa listen; también sirve para pruebas).
+    fn handle(self, req: *Request) -> Response
+        for s in self.statics
+            if req.path.starts_with(s.prefix) and not req.path.contains("..")
+                let file = s.dir + "/" + req.path[s.prefix.len..]
+                if fs.exists(file)
+                    return Response(content_type: mime(file), body: fs.read(file))
+        var method_mismatch = false
+        for r in self.routes
+            if match_route(r.pattern, req.path, &req.params)
+                if r.method == req.method
+                    return r.handler(*req)
+                method_mismatch = true
+        if method_mismatch => return status(405, "Método no permitido")
+        return not_found()
+
+    ## Arranca el servidor (bloquea para siempre). threads > 1 atiende varias peticiones a la vez.
+    fn listen(self, port: i64, threads: i64 = 1)
+        let srv = lich_net_listen(port)
+        if srv < 0 => panic("no se pudo abrir el puerto {port} (¿ya está en uso?)")
+        let hilos = "" if threads <= 1 else " con {threads} hilos"
+        print("\n  ⚡ Lich web escuchando en http://localhost:{port}{hilos}   (Ctrl+C para salir)\n")
+        lich_io_flush()
+        _srv = srv
+        _app = self
+        _log_lock = thread.mutex()
+        for i in 1..threads => thread.spawn(_worker, i)
+        _worker(0)
+
+    ## Atiende una conexión ya aceptada (lo usan los hilos del servidor).
+    fn serve(self, fd: i64)
+        let t0 = time.now()
+        var req = parse_request(lich_net_recv_http(fd))
+        var res = Response(status: 400, body: "Petición inválida")
+        if req.method == "OPTIONS" and self.cors
+            res = Response(status: 204)
+        elif not req.method.is_empty()
+            res = self.handle(&req)
+        if self.cors => res.header("Access-Control-Allow-Origin", "*")
+        if self.cors => res.header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        lich_net_send(fd, serialize(res))
+        lich_net_close(fd)
+        if not self.quiet
+            _log_lock.lock()
+            print("  {req.method:<6} {req.path:<28} {res.status}  {(time.now() - t0) * 1000:.2} ms")
+            lich_io_flush()
+            _log_lock.unlock()
+        free_request(&req)
+        free_response(&res)
+
+var _srv: i64 = -1
+var _app: *App = nil
+var _log_lock: thread.Mutex = thread.Mutex()
+
+fn _worker(id: i64)
+    loop
+        let fd = lich_net_accept(_srv)
+        if fd < 0 => continue
+        _app.serve(fd)
+
+## Rellena una plantilla: {{clave}} se sustituye escapado para HTML, {{{clave}}} sin escapar.
+##   web.render("<h1>{{titulo}}</h1>", {"titulo": "Hola"})
+fn render(template: str, vars: {str: str}) -> str
+    var out = ""
+    var i = 0
+    while i < template.len
+        let rest = template[i..]
+        let raw = rest.starts_with(r"{{{")
+        if rest.starts_with(r"{{")
+            let open = 3 if raw else 2
+            let close = r"}}}" if raw else r"}}"
+            let end = rest.find(close)
+            if end > 0
+                let key = rest[open..end].trim()
+                let v = vars.get(key, "")
+                out += v if raw else escape_html(v)
+                i += end + close.len
+                continue
+        let next = rest.find(r"{{")
+        if next < 0
+            out += rest
+            break
+        if next == 0
+            out += r"{{"
+            i += 2
+            continue
+        out += rest[0..next]
+        i += next
+    return out
+
+## Como render, pero leyendo la plantilla de un archivo.
+fn render_file(path: str, vars: {str: str}) -> str => render(fs.read(path), vars)
+# ------------------------------------------------------------ internos
+fn match_route(pattern: str, path: str, params: *{str: str}) -> bool
+    if pattern == path => return true
+    if not pattern.contains(":") and not pattern.ends_with("*") => return false
+    let ps = pattern.split("/")
+    let xs = path.split("/")
+    defer ps.free()
+    defer xs.free()
+    if ps.last() == "*"
+        if xs.len < ps.len - 1 => return false
+    elif ps.len != xs.len
+        return false
+    for i, seg in ps
+        if seg == "*" => return true
+        if seg.starts_with(":")
+            params[seg[1..]] = url_decode(xs[i])
+        elif seg != xs[i]
+            return false
+    return true
+
+fn parse_request(raw: str) -> Request
+    var req = Request()
+    let he = raw.find("\r\n\r\n")
+    if he < 0 => return req
+    req.body = raw[he + 4..]
+    let lines = raw[0..he].split("\r\n")
+    defer lines.free()
+    let first = lines[0].split(" ")
+    defer first.free()
+    if first.len < 2 => return req
+    req.method = first[0]
+    let target = first[1]
+    let q = target.find("?")
+    if q >= 0
+        req.path = url_decode(target[0..q])
+        req.query_string = target[q + 1..]
+        req.query = parse_query(req.query_string)
+    else
+        req.path = url_decode(target)
+    for i in 1..lines.len
+        let l = lines[i]
+        let c = l.find(":")
+        if c > 0 => req.headers[l[0..c].trim().lower()] = l[c + 1..].trim()
+    return req
+
+## Convierte "a=1&b=dos" en un mapa.
+fn parse_query(qs: str) -> {str: str}
+    var m: {str: str} = {}
+    if qs.is_empty() => return m
+    let pairs = qs.split("&")
+    defer pairs.free()
+    for p in pairs
+        let eq = p.find("=")
+        if eq >= 0
+            m[url_decode(p[0..eq])] = url_decode(p[eq + 1..])
+        elif not p.is_empty()
+            m[url_decode(p)] = ""
+    return m
+
+fn free_request(r: *Request)
+    lich_str_drop(&r.method)
+    lich_str_drop(&r.path)
+    lich_str_drop(&r.query_string)
+    lich_str_drop(&r.body)
+    r.headers.free()
+    r.query.free()
+    r.params.free()
+
+fn free_response(r: *Response)
+    lich_str_drop(&r.content_type)
+    lich_str_drop(&r.body)
+    lich_str_drop(&r.headers)
+
+fn status_text(code: i64) -> str
+    match code
+        200 => return "OK"
+        201 => return "Created"
+        204 => return "No Content"
+        301 => return "Moved Permanently"
+        302 => return "Found"
+        400 => return "Bad Request"
+        401 => return "Unauthorized"
+        403 => return "Forbidden"
+        404 => return "Not Found"
+        405 => return "Method Not Allowed"
+        500 => return "Internal Server Error"
+    return "Status"
+
+fn serialize(r: Response) -> str
+    return "HTTP/1.1 {r.status} {status_text(r.status)}\r\nContent-Type: {r.content_type}\r\nContent-Length: {r.body.len}\r\nConnection: close\r\nServer: Lich\r\n{r.headers}\r\n{r.body}"
+
+fn _hex(c: u8) -> i64
+    if c >= '0' and c <= '9' => return (c - '0') as i64
+    if c >= 'a' and c <= 'f' => return (c - 'a' + 10) as i64
+    if c >= 'A' and c <= 'F' => return (c - 'A' + 10) as i64
+    return 0
+
+## Decodifica %XX y '+' de una URL.
+fn url_decode(s: str) -> str
+    if not s.contains("%") and not s.contains("+") => return s
+    var out = ""
+    var i = 0
+    while i < s.len
+        let c = s[i]
+        if c == '%' and i + 2 < s.len + 0
+            out += lich_str_from_byte((_hex(s[i + 1]) * 16 + _hex(s[i + 2])) as u8)
+            i += 3
+        elif c == '+'
+            out += " "
+            i += 1
+        else
+            out += s[i..i + 1]
+            i += 1
+    return out
+
+## Escapa texto para insertarlo en HTML.
+fn escape_html(s: str) -> str
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+## Tipo MIME según la extensión del archivo.
+fn mime(path: str) -> str
+    match fs.ext(path).lower()
+        "html", "htm" => return "text/html; charset=utf-8"
+        "css" => return "text/css"
+        "js" => return "application/javascript"
+        "json" => return "application/json"
+        "png" => return "image/png"
+        "jpg", "jpeg" => return "image/jpeg"
+        "gif" => return "image/gif"
+        "svg" => return "image/svg+xml"
+        "ico" => return "image/x-icon"
+        "wasm" => return "application/wasm"
+        "txt" => return "text/plain; charset=utf-8"
+    return "application/octet-stream"
+
+# ------------------------------------------------------------ JSON
+fn json_escape(s: str) -> str
+    return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+
+## Constructor de JSON:
+##   var j = web.Json()
+##   j.obj_begin()
+##   j.key("nombre")
+##   j.str("Ana")
+##   j.obj_end()
+##   let texto = j.done()
+struct Json
+    parts: [str]
+    first: [bool]
+    after_key: bool = false
+
+    fn _sep(self)
+        if self.after_key
+            self.after_key = false
+            return
+        if self.first.len > 0
+            let i = self.first.len - 1
+            if self.first[i]
+                self.first[i] = false
+            else
+                self.parts.push(",")
+
+    fn obj_begin(self)
+        self._sep()
+        self.parts.push("{{")
+        self.first.push(true)
+    fn obj_end(self)
+        self.parts.push("}")
+        self.first.pop()
+    fn arr_begin(self)
+        self._sep()
+        self.parts.push("[")
+        self.first.push(true)
+    fn arr_end(self)
+        self.parts.push("]")
+        self.first.pop()
+    fn key(self, k: str)
+        self._sep()
+        self.parts.push(json_escape(k))
+        self.parts.push(":")
+        self.after_key = true
+    fn str(self, s: str)
+        self._sep()
+        self.parts.push(json_escape(s))
+    fn int(self, v: i64)
+        self._sep()
+        self.parts.push(v.to_str())
+    fn num(self, v: f64)
+        self._sep()
+        self.parts.push(v.to_str())
+    fn bool(self, v: bool)
+        self._sep()
+        self.parts.push("true" if v else "false")
+    fn null(self)
+        self._sep()
+        self.parts.push("null")
+    ## Devuelve el JSON y libera la memoria del constructor.
+    fn done(self) -> str
+        let s = self.parts.join("")
+        self.parts.free()
+        self.first.free()
+        return s
+
+# ------------------------------------------------------------ cliente HTTP
+## Petición GET (HTTP plano). Devuelve el cuerpo de la respuesta.
+fn get(host: str, port: i64, path: str) -> str
+    let fd = lich_net_connect(host, port)
+    if fd < 0 => return ""
+    lich_net_send(fd, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: Lich\r\n\r\n")
+    let raw = lich_net_recv_all(fd)
+    lich_net_close(fd)
+    let he = raw.find("\r\n\r\n")
+    if he < 0 => return raw
+    return raw[he + 4..]

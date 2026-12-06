@@ -1,0 +1,63 @@
+# thread — hilos, cerrojos y contadores atómicos.
+#
+#   use thread
+#   var total: i64 = 0
+#   fn trabajar(id: i64)
+#       thread.atomic_add(&total, id)
+#
+#   fn main()
+#       var hilos: [thread.Thread] = []
+#       for i in 0..4 => hilos.push(thread.spawn(trabajar, i))
+#       for h in hilos => h.join()
+#       print(total)     # 0 + 1 + 2 + 3 = 6
+#
+# Cada hilo tiene su propia memoria temporal para textos. Si varios hilos
+# modifican las mismas listas, mapas o variables, protégelas con un Mutex.
+
+extern fn lich_thread_spawn(f: fn(i64), arg: i64) -> i64
+extern fn lich_thread_join(h: i64)
+extern fn lich_mutex_new() -> i64
+extern fn lich_mutex_lock(m: i64)
+extern fn lich_mutex_unlock(m: i64)
+extern fn lich_mutex_free(m: i64)
+extern fn lich_cpu_count() -> i64
+extern fn lich_thread_id() -> i64
+extern fn lich_atomic_add(p: *i64, v: i64) -> i64
+extern fn lich_atomic_load(p: *i64) -> i64
+extern fn lich_atomic_store(p: *i64, v: i64)
+extern fn lich_time_sleep(ms: i64)
+
+struct Thread
+    handle: i64
+
+    ## Espera a que el hilo termine.
+    fn join(self) => lich_thread_join(self.handle)
+
+## Lanza `f(arg)` en un hilo nuevo.
+fn spawn(f: fn(i64), arg: i64 = 0) -> Thread => Thread(lich_thread_spawn(f, arg))
+
+## Cerrojo: sólo un hilo a la vez puede estar entre lock() y unlock().
+struct Mutex
+    h: i64
+
+    fn lock(self) => lich_mutex_lock(self.h)
+    fn unlock(self) => lich_mutex_unlock(self.h)
+    fn free(self) => lich_mutex_free(self.h)
+
+fn mutex() -> Mutex => Mutex(lich_mutex_new())
+
+## Suma `v` de forma atómica y devuelve el nuevo valor.
+fn atomic_add(p: *i64, v: i64) -> i64 => lich_atomic_add(p, v)
+fn atomic_load(p: *i64) -> i64 => lich_atomic_load(p)
+fn atomic_store(p: *i64, v: i64) => lich_atomic_store(p, v)
+## Número de núcleos del procesador.
+fn cpu_count() -> i64 => lich_cpu_count()
+fn id() -> i64 => lich_thread_id()
+fn sleep(ms: i64) => lich_time_sleep(ms)
+
+## Ejecuta f(i) para i en 0..n repartido entre todos los núcleos y espera.
+fn parallel_for(n: i64, f: fn(i64))
+    var hs: [Thread] = []
+    defer hs.free()
+    for i in 0..n => hs.push(spawn(f, i))
+    for h in hs => h.join()

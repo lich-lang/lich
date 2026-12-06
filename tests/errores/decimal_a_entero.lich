@@ -1,0 +1,3 @@
+# espera: perderías decimales
+fn main()
+    let x: i32 = 2.5

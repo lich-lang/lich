@@ -1,0 +1,28 @@
+# time — relojes, pausas y cronómetros.
+#
+#   use time
+#   let c = time.Stopwatch.start()
+#   time.sleep(100)
+#   print("pasaron {c.ms():.1} ms")
+
+cinclude "lich_rt.h"
+extern fn lich_time_now() -> f64
+extern fn lich_time_unix() -> i64
+extern fn lich_time_sleep(ms: i64)
+
+## Segundos (alta precisión) desde un punto arbitrario. Úsalo para medir.
+fn now() -> f64 => lich_time_now()
+## Segundos desde 1970 (hora Unix).
+fn unix() -> i64 => lich_time_unix()
+## Pausa el programa `ms` milisegundos.
+fn sleep(ms: i64) => lich_time_sleep(ms)
+## Pausa en segundos; combina con unidades: time.wait(250ms), time.wait(2s).
+fn wait(seconds: f64) => lich_time_sleep((seconds * 1000) as i64)
+
+struct Stopwatch
+    t0: f64
+
+    fn start() -> Stopwatch => Stopwatch(lich_time_now())
+    fn seconds(self) -> f64 => lich_time_now() - self.t0
+    fn ms(self) -> f64 => (lich_time_now() - self.t0) * 1000
+    fn reset(self) => self.t0 = lich_time_now()

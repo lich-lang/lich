@@ -1,0 +1,30 @@
+# Memoria de textos: los temporales se reciclan en bucles sin fugas ni corrupción
+struct Persona
+    nombre: str
+    apodo: str = "sin apodo"
+
+fn etiqueta(i: i64) -> str => "item-{i}"
+
+fn guardar(lista: *[str], s: str) => lista.push(s)
+
+fn main()
+    var gente: [Persona] = []
+    var nombres: [str] = []
+    var largo = ""
+    for i in 0..2000
+        let t = etiqueta(i)
+        if i % 500 == 0
+            gente.push(Persona("P{i}", apodo: t + "!"))
+            guardar(&nombres, t.upper())
+        largo = "{i}"
+    print(gente)
+    print(nombres)
+    print("último:", largo)
+    var m: {str: str} = {}
+    for i in 0..3
+        m["k{i}"] = "valor {i * 10}"
+    for k, v in m
+        print(k, "=", v)
+    let partes = "uno dos tres".split(" ")
+    defer partes.free()
+    print(partes.join("+"), partes.len)

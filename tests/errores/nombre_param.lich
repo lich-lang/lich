@@ -1,0 +1,4 @@
+# espera: no tiene el parámetro 'anchoo'
+fn area(ancho: f64) -> f64 => ancho
+fn main()
+    print(area(anchoo: 2))

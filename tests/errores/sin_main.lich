@@ -1,0 +1,3 @@
+# espera: no tiene una función 'main'
+fn otra()
+    print(1)

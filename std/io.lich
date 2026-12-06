@@ -1,0 +1,24 @@
+# io — entrada por consola.
+#
+#   use io
+#   let nombre = io.input("¿Cómo te llamas? ")
+#   print("Hola, {nombre}")
+
+cinclude "lich_rt.h"
+extern fn lich_io_read_line() -> str
+extern fn lich_io_read_all() -> str
+extern fn lich_io_flush()
+
+## Vacía la salida (útil si otro programa lee tu salida en tiempo real).
+fn flush() => lich_io_flush()
+
+## Lee una línea del teclado (sin el salto de línea).
+fn read_line() -> str => lich_io_read_line()
+## Lee toda la entrada estándar.
+fn read_all() -> str => lich_io_read_all()
+## Muestra un mensaje y lee una línea.
+fn input(prompt: str) -> str
+    write(prompt)
+    return lich_io_read_line()
+## Lee un número entero (0 si no es válido).
+fn input_int(prompt: str) -> i64 => input(prompt).to_int()

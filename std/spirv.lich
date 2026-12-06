@@ -1,0 +1,579 @@
+## spirv — ensamblador de SPIR-V (el formato de los shaders de Vulkan) escrito en Lich.
+##
+## Permite construir shaders de GPU sin el Vulkan SDK ni glslc: se escriben las
+## instrucciones SPIR-V una a una y `binary()` da las palabras listas para
+## vk.shader(...). Incluye los dos shaders que usa el módulo `vulkan`.
+##
+##     use spirv
+##     fn main()
+##         let codigo = spirv.plasma_fragment()     // [u32] para vk.shader_fragment(...)
+##         print(codigo.len, "palabras")
+##
+## Referencia de instrucciones: https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html
+
+use math
+
+## Códigos de operación usados aquí (añade los que necesites desde la especificación).
+const OP_CAPABILITY = 17
+const OP_EXT_INST_IMPORT = 11
+const OP_EXT_INST = 12
+const OP_MEMORY_MODEL = 14
+const OP_ENTRY_POINT = 15
+const OP_EXECUTION_MODE = 16
+const OP_DECORATE = 71
+const OP_MEMBER_DECORATE = 72
+const OP_TYPE_VOID = 19
+const OP_TYPE_INT = 21
+const OP_TYPE_FLOAT = 22
+const OP_TYPE_VECTOR = 23
+const OP_TYPE_ARRAY = 28
+const OP_TYPE_STRUCT = 30
+const OP_TYPE_POINTER = 32
+const OP_TYPE_FUNCTION = 33
+const OP_CONSTANT = 43
+const OP_VARIABLE = 59
+const OP_FUNCTION = 54
+const OP_FUNCTION_END = 56
+const OP_LABEL = 248
+const OP_RETURN = 253
+const OP_LOAD = 61
+const OP_STORE = 62
+const OP_ACCESS_CHAIN = 65
+const OP_COMPOSITE_CONSTRUCT = 80
+const OP_COMPOSITE_EXTRACT = 81
+const OP_CONVERT_S_TO_F = 111
+const OP_FADD = 129
+const OP_FSUB = 131
+const OP_FMUL = 133
+const OP_VECTOR_TIMES_SCALAR = 142
+const OP_SHIFT_LEFT_LOGICAL = 196
+const OP_BITWISE_AND = 199
+## Clases de almacenamiento
+const INPUT = 1
+const OUTPUT = 3
+const PUSH_CONSTANT = 9
+
+## Bits IEEE-754 de un f32 (para OpConstant de tipo float).
+fn f32_bits(x: f64) -> i64
+    if x == 0.0 => return 0
+    let signo = 0x80000000 if x < 0.0 else 0
+    let v = abs(x)
+    var e = math.floor(math.log2(v)) as i64
+    var m = v / math.pow(2.0, e as f64)
+    if m >= 2.0
+        m /= 2.0
+        e += 1
+    if m < 1.0
+        m *= 2.0
+        e -= 1
+    var mant = math.round((m - 1.0) * 8388608.0) as i64
+    if mant == 8388608
+        mant = 0
+        e += 1
+    return signo | ((e + 127) << 23) | mant
+
+## Un texto como palabras SPIR-V (UTF-8, terminado en 0 y rellenado a 4 bytes).
+fn text_words(s: str) -> [i64]
+    var out: [i64] = []
+    let n = s.len + 1
+    var i = 0
+    while i < n
+        var w = 0
+        for k in 0..4
+            let b = s.byte(i + k) as i64 if i + k < s.len else 0
+            w |= b << (8 * k)
+        out.push(w)
+        i += 4
+    return out
+
+## Un módulo SPIR-V en construcción.
+class Module
+    words: [i64] = []
+    next_id: i64 = 1
+
+    ## Reserva un identificador nuevo (%1, %2...).
+    fn id(self) -> i64
+        let i = self.next_id
+        self.next_id += 1
+        return i
+
+    ## Añade una instrucción con sus operandos.
+    fn op(self, code: i64, args: [i64] = [])
+        self.words.push(((args.len + 1) << 16) | code)
+        for a in args => self.words.push(a & 0xFFFFFFFF)
+
+    ## Instrucción con un texto en medio: operandos antes, texto, operandos después.
+    fn op_text(self, code: i64, antes: [i64], texto: str, despues: [i64] = [])
+        var a: [i64] = []
+        for x in antes => a.push(x)
+        for x in text_words(texto) => a.push(x)
+        for x in despues => a.push(x)
+        self.op(code, a)
+
+    ## Constante decimal de tipo f32.
+    fn const_f32(self, tipo: i64, valor: f64) -> i64
+        let i = self.id()
+        self.op(OP_CONSTANT, [tipo, i, f32_bits(valor)])
+        return i
+
+    ## El binario final (cabecera + instrucciones).
+    fn binary(self) -> [u32]
+        var out: [u32] = [0x07230203, 0x00010000, 0, self.next_id as u32, 0]
+        for w in self.words => out.push(w as u32)
+        return out
+
+## Shader de vértices: un triángulo que cubre la ventana; uv va de 0 a 2.
+##   layout(location=0) out vec2 uv;
+##   p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); uv = p; gl_Position = vec4(p*2-1, 0, 1)
+fn fullscreen_vertex() -> [u32]
+    let m = Module()
+    m.op(OP_CAPABILITY, [1])
+    m.op(OP_MEMORY_MODEL, [0, 1])
+    let void_t = m.id()
+    let fnvoid = m.id()
+    let i32_t = m.id()
+    let f32_t = m.id()
+    let v2 = m.id()
+    let v4 = m.id()
+    let p_in_i = m.id()
+    let p_out_v4 = m.id()
+    let p_out_v2 = m.id()
+    let vidx = m.id()
+    let pos = m.id()
+    let uv = m.id()
+    let main = m.id()
+    m.op_text(OP_ENTRY_POINT, [0, main], "main", [vidx, pos, uv])
+    m.op(OP_DECORATE, [vidx, 11, 42])       // BuiltIn VertexIndex
+    m.op(OP_DECORATE, [pos, 11, 0])         // BuiltIn Position
+    m.op(OP_DECORATE, [uv, 30, 0])          // Location 0
+    m.op(OP_TYPE_VOID, [void_t])
+    m.op(OP_TYPE_FUNCTION, [fnvoid, void_t])
+    m.op(OP_TYPE_INT, [i32_t, 32, 1])
+    m.op(OP_TYPE_FLOAT, [f32_t, 32])
+    m.op(OP_TYPE_VECTOR, [v2, f32_t, 2])
+    m.op(OP_TYPE_VECTOR, [v4, f32_t, 4])
+    m.op(OP_TYPE_POINTER, [p_in_i, INPUT, i32_t])
+    m.op(OP_TYPE_POINTER, [p_out_v4, OUTPUT, v4])
+    m.op(OP_TYPE_POINTER, [p_out_v2, OUTPUT, v2])
+    let c1 = m.id()
+    let c2 = m.id()
+    let f0 = m.id()
+    let f1 = m.id()
+    let f2 = m.id()
+    m.op(OP_CONSTANT, [i32_t, c1, 1])
+    m.op(OP_CONSTANT, [i32_t, c2, 2])
+    m.op(OP_CONSTANT, [f32_t, f0, f32_bits(0.0)])
+    m.op(OP_CONSTANT, [f32_t, f1, f32_bits(1.0)])
+    m.op(OP_CONSTANT, [f32_t, f2, f32_bits(2.0)])
+    m.op(OP_VARIABLE, [p_in_i, vidx, INPUT])
+    m.op(OP_VARIABLE, [p_out_v4, pos, OUTPUT])
+    m.op(OP_VARIABLE, [p_out_v2, uv, OUTPUT])
+    m.op(OP_FUNCTION, [void_t, main, 0, fnvoid])
+    m.op(OP_LABEL, [m.id()])
+    let vi = m.id()
+    let a = m.id()
+    let b = m.id()
+    let c = m.id()
+    let fx = m.id()
+    let fy = m.id()
+    let p = m.id()
+    let p2 = m.id()
+    let x = m.id()
+    let y = m.id()
+    let xm = m.id()
+    let ym = m.id()
+    let g = m.id()
+    m.op(OP_LOAD, [i32_t, vi, vidx])
+    m.op(OP_SHIFT_LEFT_LOGICAL, [i32_t, a, vi, c1])
+    m.op(OP_BITWISE_AND, [i32_t, b, a, c2])
+    m.op(OP_BITWISE_AND, [i32_t, c, vi, c2])
+    m.op(OP_CONVERT_S_TO_F, [f32_t, fx, b])
+    m.op(OP_CONVERT_S_TO_F, [f32_t, fy, c])
+    m.op(OP_COMPOSITE_CONSTRUCT, [v2, p, fx, fy])
+    m.op(OP_STORE, [uv, p])
+    m.op(OP_VECTOR_TIMES_SCALAR, [v2, p2, p, f2])
+    m.op(OP_COMPOSITE_EXTRACT, [f32_t, x, p2, 0])
+    m.op(OP_COMPOSITE_EXTRACT, [f32_t, y, p2, 1])
+    m.op(OP_FSUB, [f32_t, xm, x, f1])
+    m.op(OP_FSUB, [f32_t, ym, y, f1])
+    m.op(OP_COMPOSITE_CONSTRUCT, [v4, g, xm, ym, f0, f1])
+    m.op(OP_STORE, [pos, g])
+    m.op(OP_RETURN)
+    m.op(OP_FUNCTION_END)
+    return m.binary()
+
+## Shader de fragmentos "plasma": p[0].x = tiempo, p[1].xyz = tinte (push constants).
+fn plasma_fragment() -> [u32]
+    let m = Module()
+    m.op(OP_CAPABILITY, [1])
+    let glsl = m.id()
+    m.op_text(OP_EXT_INST_IMPORT, [glsl], "GLSL.std.450")
+    m.op(OP_MEMORY_MODEL, [0, 1])
+    let void_t = m.id()
+    let fnvoid = m.id()
+    let i32_t = m.id()
+    let u32_t = m.id()
+    let f32_t = m.id()
+    let v2 = m.id()
+    let v4 = m.id()
+    let arr = m.id()
+    let blk = m.id()
+    let p_pc = m.id()
+    let p_pc_v4 = m.id()
+    let p_in_v2 = m.id()
+    let p_out_v4 = m.id()
+    let uv = m.id()
+    let salida = m.id()
+    let pc = m.id()
+    let main = m.id()
+    m.op_text(OP_ENTRY_POINT, [4, main], "main", [uv, salida])
+    m.op(OP_EXECUTION_MODE, [main, 7])           // OriginUpperLeft
+    m.op(OP_DECORATE, [uv, 30, 0])
+    m.op(OP_DECORATE, [salida, 30, 0])
+    m.op(OP_DECORATE, [arr, 6, 16])              // ArrayStride 16
+    m.op(OP_DECORATE, [blk, 2])                  // Block
+    m.op(OP_MEMBER_DECORATE, [blk, 0, 35, 0])    // Offset 0
+    m.op(OP_TYPE_VOID, [void_t])
+    m.op(OP_TYPE_FUNCTION, [fnvoid, void_t])
+    m.op(OP_TYPE_INT, [i32_t, 32, 1])
+    m.op(OP_TYPE_INT, [u32_t, 32, 0])
+    m.op(OP_TYPE_FLOAT, [f32_t, 32])
+    m.op(OP_TYPE_VECTOR, [v2, f32_t, 2])
+    m.op(OP_TYPE_VECTOR, [v4, f32_t, 4])
+    let c8 = m.id()
+    let i0 = m.id()
+    let i1 = m.id()
+    m.op(OP_CONSTANT, [u32_t, c8, 8])
+    m.op(OP_CONSTANT, [i32_t, i0, 0])
+    m.op(OP_CONSTANT, [i32_t, i1, 1])
+    m.op(OP_TYPE_ARRAY, [arr, v4, c8])
+    m.op(OP_TYPE_STRUCT, [blk, arr])
+    m.op(OP_TYPE_POINTER, [p_pc, PUSH_CONSTANT, blk])
+    m.op(OP_TYPE_POINTER, [p_pc_v4, PUSH_CONSTANT, v4])
+    m.op(OP_TYPE_POINTER, [p_in_v2, INPUT, v2])
+    m.op(OP_TYPE_POINTER, [p_out_v4, OUTPUT, v4])
+    let k05 = m.const_f32(f32_t, 0.5)
+    let k1 = m.const_f32(f32_t, 1.0)
+    let k10 = m.const_f32(f32_t, 10.0)
+    let k8 = m.const_f32(f32_t, 8.0)
+    let k6 = m.const_f32(f32_t, 6.0)
+    let k13 = m.const_f32(f32_t, 1.3)
+    let k07 = m.const_f32(f32_t, 0.7)
+    m.op(OP_VARIABLE, [p_in_v2, uv, INPUT])
+    m.op(OP_VARIABLE, [p_out_v4, salida, OUTPUT])
+    m.op(OP_VARIABLE, [p_pc, pc, PUSH_CONSTANT])
+    m.op(OP_FUNCTION, [void_t, main, 0, fnvoid])
+    m.op(OP_LABEL, [m.id()])
+    let uvv = m.id()
+    let pp0 = m.id()
+    let p0 = m.id()
+    let pp1 = m.id()
+    let p1 = m.id()
+    let t = m.id()
+    let u = m.id()
+    let v = m.id()
+    m.op(OP_LOAD, [v2, uvv, uv])
+    m.op(OP_ACCESS_CHAIN, [p_pc_v4, pp0, pc, i0, i0])
+    m.op(OP_LOAD, [v4, p0, pp0])
+    m.op(OP_ACCESS_CHAIN, [p_pc_v4, pp1, pc, i0, i1])
+    m.op(OP_LOAD, [v4, p1, pp1])
+    m.op(OP_COMPOSITE_EXTRACT, [f32_t, t, p0, 0])
+    m.op(OP_COMPOSITE_EXTRACT, [f32_t, u, uvv, 0])
+    m.op(OP_COMPOSITE_EXTRACT, [f32_t, v, uvv, 1])
+    let a1 = m.id()
+    let a2 = m.id()
+    m.op(OP_FMUL, [f32_t, a1, u, k10])
+    m.op(OP_FADD, [f32_t, a2, a1, t])
+    let r = onda(m, f32_t, glsl, k05, p1, a2, 0)
+    let b1 = m.id()
+    let b2 = m.id()
+    let b3 = m.id()
+    m.op(OP_FMUL, [f32_t, b1, v, k8])
+    m.op(OP_FMUL, [f32_t, b2, t, k13])
+    m.op(OP_FSUB, [f32_t, b3, b1, b2])
+    let g = onda(m, f32_t, glsl, k05, p1, b3, 1)
+    let d1 = m.id()
+    let d2 = m.id()
+    let d3 = m.id()
+    let d4 = m.id()
+    m.op(OP_FADD, [f32_t, d1, u, v])
+    m.op(OP_FMUL, [f32_t, d2, d1, k6])
+    m.op(OP_FMUL, [f32_t, d3, t, k07])
+    m.op(OP_FADD, [f32_t, d4, d2, d3])
+    let b = onda(m, f32_t, glsl, k05, p1, d4, 2)
+    let col = m.id()
+    m.op(OP_COMPOSITE_CONSTRUCT, [v4, col, r, g, b, k1])
+    m.op(OP_STORE, [salida, col])
+    m.op(OP_RETURN)
+    m.op(OP_FUNCTION_END)
+    return m.binary()
+
+## (0.5 + 0.5 * sin(arg)) * tinte[i]
+fn onda(m: Module, f32_t: i64, glsl: i64, k05: i64, tinte: i64, arg: i64, i: i64) -> i64
+    let s = m.id()
+    let h = m.id()
+    let r = m.id()
+    let tt = m.id()
+    let res = m.id()
+    m.op(OP_EXT_INST, [f32_t, s, glsl, 13, arg])      // GLSL.std.450 Sin
+    m.op(OP_FMUL, [f32_t, h, s, k05])
+    m.op(OP_FADD, [f32_t, r, h, k05])
+    m.op(OP_COMPOSITE_EXTRACT, [f32_t, tt, tinte, i])
+    m.op(OP_FMUL, [f32_t, res, r, tt])
+    return res
+
+// ================================================================== formas con SDF
+// Shaders del módulo vulkan para dibujar formas suavizadas (sin dientes de sierra):
+// cajas con esquinas redondeadas, círculos, anillos y líneas gruesas, con transparencia.
+// Push constants (8 vec4):
+//   p[0] = (x0, y0, x1, y1)  rectángulo que cubre la forma, en píxeles
+//   p[1] = (ancho_pantalla, alto_pantalla, tipo, grosor)   tipo 0 = caja, 1 = cápsula
+//   p[2] = (r, g, b, a)      color (0..1)
+//   p[3] = caja: (cx, cy, mitad_ancho, mitad_alto)  ·  cápsula: (ax, ay, bx, by)
+//   p[4] = (radio, -, -, -)  (radio de las esquinas o mitad del grosor de la línea)
+
+const OP_TYPE_BOOL = 20
+const OP_FDIV = 136
+const OP_SELECT = 169
+const OP_FORD_GREATER_THAN = 186
+const OP_SHIFT_RIGHT_LOGICAL = 194
+const GLSL_FABS = 4
+const GLSL_SQRT = 31
+const GLSL_FMIN = 37
+const GLSL_FMAX = 40
+const GLSL_FCLAMP = 43
+
+## Ayudante para escribir aritmética de floats con menos ruido: cada método emite la
+## instrucción y devuelve el id del resultado.
+class Floats
+    m: Module
+    f32: i64
+    glsl: i64
+
+    fn bin(self, op: i64, a: i64, b: i64) -> i64
+        let r = self.m.id()
+        self.m.op(op, [self.f32, r, a, b])
+        return r
+    fn add(self, a: i64, b: i64) -> i64 => self.bin(OP_FADD, a, b)
+    fn sub(self, a: i64, b: i64) -> i64 => self.bin(OP_FSUB, a, b)
+    fn mul(self, a: i64, b: i64) -> i64 => self.bin(OP_FMUL, a, b)
+    fn div(self, a: i64, b: i64) -> i64 => self.bin(OP_FDIV, a, b)
+    fn ext(self, inst: i64, args: [i64]) -> i64
+        let r = self.m.id()
+        var ops: [i64] = [self.f32, r, self.glsl, inst]
+        for a in args => ops.push(a)
+        self.m.op(OP_EXT_INST, ops)
+        return r
+    fn abs(self, a: i64) -> i64 => self.ext(GLSL_FABS, [a])
+    fn sqrt(self, a: i64) -> i64 => self.ext(GLSL_SQRT, [a])
+    fn min(self, a: i64, b: i64) -> i64 => self.ext(GLSL_FMIN, [a, b])
+    fn max(self, a: i64, b: i64) -> i64 => self.ext(GLSL_FMAX, [a, b])
+    fn clamp(self, x: i64, lo: i64, hi: i64) -> i64 => self.ext(GLSL_FCLAMP, [x, lo, hi])
+    fn extract(self, v: i64, i: i64) -> i64
+        let r = self.m.id()
+        self.m.op(OP_COMPOSITE_EXTRACT, [self.f32, r, v, i])
+        return r
+
+## Declaraciones comunes: tipos, bloque de push constants (vec4 p[8]) y constantes.
+class Comun
+    void_t: i64
+    fnvoid: i64
+    i32_t: i64
+    f32_t: i64
+    v2: i64
+    v4: i64
+    p_pc: i64
+    p_pc_v4: i64
+    arr: i64
+    blk: i64
+    pc: i64
+
+fn _comun_ids(m: Module) -> Comun
+    return Comun(m.id(), m.id(), m.id(), m.id(), m.id(), m.id(), m.id(), m.id(), m.id(), m.id(), m.id())
+
+fn _comun_tipos(m: Module, c: Comun, indices: [i64]) -> [i64]
+    m.op(OP_DECORATE, [c.arr, 6, 16])
+    m.op(OP_DECORATE, [c.blk, 2])
+    m.op(OP_MEMBER_DECORATE, [c.blk, 0, 35, 0])
+    m.op(OP_TYPE_VOID, [c.void_t])
+    m.op(OP_TYPE_FUNCTION, [c.fnvoid, c.void_t])
+    m.op(OP_TYPE_INT, [c.i32_t, 32, 1])
+    m.op(OP_TYPE_FLOAT, [c.f32_t, 32])
+    m.op(OP_TYPE_VECTOR, [c.v2, c.f32_t, 2])
+    m.op(OP_TYPE_VECTOR, [c.v4, c.f32_t, 4])
+    var ids: [i64] = []
+    for k in indices
+        let i = m.id()
+        m.op(OP_CONSTANT, [c.i32_t, i, k])
+        ids.push(i)
+    m.op(OP_TYPE_ARRAY, [c.arr, c.v4, ids[8]])
+    m.op(OP_TYPE_STRUCT, [c.blk, c.arr])
+    m.op(OP_TYPE_POINTER, [c.p_pc, PUSH_CONSTANT, c.blk])
+    m.op(OP_TYPE_POINTER, [c.p_pc_v4, PUSH_CONSTANT, c.v4])
+    return ids
+
+fn _cargar_p(m: Module, c: Comun, ids: [i64], i: i64) -> i64
+    let ptr = m.id()
+    m.op(OP_ACCESS_CHAIN, [c.p_pc_v4, ptr, c.pc, ids[0], ids[i]])
+    let v = m.id()
+    m.op(OP_LOAD, [c.v4, v, ptr])
+    return v
+
+## Shader de vértices de las formas: 6 vértices (dos triángulos) que cubren p[0].
+fn shapes_vertex() -> [u32]
+    let m = Module()
+    m.op(OP_CAPABILITY, [1])
+    let glsl = m.id()
+    m.op_text(OP_EXT_INST_IMPORT, [glsl], "GLSL.std.450")
+    m.op(OP_MEMORY_MODEL, [0, 1])
+    let c = _comun_ids(m)
+    let p_in_i = m.id()
+    let p_out_v4 = m.id()
+    let p_out_v2 = m.id()
+    let vidx = m.id()
+    let pos = m.id()
+    let pix = m.id()
+    let main = m.id()
+    m.op_text(OP_ENTRY_POINT, [0, main], "main", [vidx, pos, pix])
+    m.op(OP_DECORATE, [vidx, 11, 42])
+    m.op(OP_DECORATE, [pos, 11, 0])
+    m.op(OP_DECORATE, [pix, 30, 0])
+    // índices 0..8 y las máscaras de las esquinas: u = (0x32 >> i) & 1, v = (0x2C >> i) & 1
+    let ids = _comun_tipos(m, c, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0x32, 0x2C])
+    m.op(OP_TYPE_POINTER, [p_in_i, INPUT, c.i32_t])
+    m.op(OP_TYPE_POINTER, [p_out_v4, OUTPUT, c.v4])
+    m.op(OP_TYPE_POINTER, [p_out_v2, OUTPUT, c.v2])
+    let k0 = m.const_f32(c.f32_t, 0.0)
+    let k1 = m.const_f32(c.f32_t, 1.0)
+    let k2 = m.const_f32(c.f32_t, 2.0)
+    m.op(OP_VARIABLE, [p_in_i, vidx, INPUT])
+    m.op(OP_VARIABLE, [p_out_v4, pos, OUTPUT])
+    m.op(OP_VARIABLE, [p_out_v2, pix, OUTPUT])
+    m.op(OP_VARIABLE, [c.p_pc, c.pc, PUSH_CONSTANT])
+    m.op(OP_FUNCTION, [c.void_t, main, 0, c.fnvoid])
+    m.op(OP_LABEL, [m.id()])
+    let f = Floats(m, c.f32_t, glsl)
+    let vi = m.id()
+    m.op(OP_LOAD, [c.i32_t, vi, vidx])
+    var uv: [i64] = []
+    for mascara in [ids[9], ids[10]]
+        let s = m.id()
+        m.op(OP_SHIFT_RIGHT_LOGICAL, [c.i32_t, s, mascara, vi])
+        let b = m.id()
+        m.op(OP_BITWISE_AND, [c.i32_t, b, s, ids[1]])
+        let fl = m.id()
+        m.op(OP_CONVERT_S_TO_F, [c.f32_t, fl, b])
+        uv.push(fl)
+    let p0 = _cargar_p(m, c, ids, 0)
+    let p1 = _cargar_p(m, c, ids, 1)
+    let x0 = f.extract(p0, 0)
+    let y0 = f.extract(p0, 1)
+    let x = f.add(x0, f.mul(f.sub(f.extract(p0, 2), x0), uv[0]))
+    let y = f.add(y0, f.mul(f.sub(f.extract(p0, 3), y0), uv[1]))
+    let nx = f.sub(f.mul(f.div(x, f.extract(p1, 0)), k2), k1)
+    let ny = f.sub(f.mul(f.div(y, f.extract(p1, 1)), k2), k1)
+    let v2 = m.id()
+    m.op(OP_COMPOSITE_CONSTRUCT, [c.v2, v2, x, y])
+    m.op(OP_STORE, [pix, v2])
+    let v4 = m.id()
+    m.op(OP_COMPOSITE_CONSTRUCT, [c.v4, v4, nx, ny, k0, k1])
+    m.op(OP_STORE, [pos, v4])
+    m.op(OP_RETURN)
+    m.op(OP_FUNCTION_END)
+    return m.binary()
+
+## Shader de fragmentos de las formas: distancia con signo a la caja o a la cápsula,
+## contorno opcional y borde suavizado de 1 píxel.
+fn shapes_fragment() -> [u32]
+    let m = Module()
+    m.op(OP_CAPABILITY, [1])
+    let glsl = m.id()
+    m.op_text(OP_EXT_INST_IMPORT, [glsl], "GLSL.std.450")
+    m.op(OP_MEMORY_MODEL, [0, 1])
+    let c = _comun_ids(m)
+    let bool_t = m.id()
+    let p_in_v2 = m.id()
+    let p_out_v4 = m.id()
+    let pix = m.id()
+    let salida = m.id()
+    let main = m.id()
+    m.op_text(OP_ENTRY_POINT, [4, main], "main", [pix, salida])
+    m.op(OP_EXECUTION_MODE, [main, 7])
+    m.op(OP_DECORATE, [pix, 30, 0])
+    m.op(OP_DECORATE, [salida, 30, 0])
+    let ids = _comun_tipos(m, c, [0, 1, 2, 3, 4, 5, 6, 7, 8])
+    m.op(OP_TYPE_BOOL, [bool_t])
+    m.op(OP_TYPE_POINTER, [p_in_v2, INPUT, c.v2])
+    m.op(OP_TYPE_POINTER, [p_out_v4, OUTPUT, c.v4])
+    let k0 = m.const_f32(c.f32_t, 0.0)
+    let k05 = m.const_f32(c.f32_t, 0.5)
+    let k1 = m.const_f32(c.f32_t, 1.0)
+    let keps = m.const_f32(c.f32_t, 0.000001)
+    m.op(OP_VARIABLE, [p_in_v2, pix, INPUT])
+    m.op(OP_VARIABLE, [p_out_v4, salida, OUTPUT])
+    m.op(OP_VARIABLE, [c.p_pc, c.pc, PUSH_CONSTANT])
+    m.op(OP_FUNCTION, [c.void_t, main, 0, c.fnvoid])
+    m.op(OP_LABEL, [m.id()])
+    let f = Floats(m, c.f32_t, glsl)
+    let pv = m.id()
+    m.op(OP_LOAD, [c.v2, pv, pix])
+    let px = f.extract(pv, 0)
+    let py = f.extract(pv, 1)
+    let p1 = _cargar_p(m, c, ids, 1)
+    let p2 = _cargar_p(m, c, ids, 2)
+    let p3 = _cargar_p(m, c, ids, 3)
+    let p4 = _cargar_p(m, c, ids, 4)
+    let tipo = f.extract(p1, 2)
+    let grosor = f.extract(p1, 3)
+    let radio = f.extract(p4, 0)
+    let a0 = f.extract(p3, 0)
+    let a1 = f.extract(p3, 1)
+    let a2 = f.extract(p3, 2)
+    let a3 = f.extract(p3, 3)
+    // caja redondeada: q = |p - centro| - (mitad - radio)
+    let qx = f.sub(f.abs(f.sub(px, a0)), f.sub(a2, radio))
+    let qy = f.sub(f.abs(f.sub(py, a1)), f.sub(a3, radio))
+    let mx = f.max(qx, k0)
+    let my = f.max(qy, k0)
+    let d_caja = f.sub(f.add(f.sqrt(f.add(f.mul(mx, mx), f.mul(my, my))), f.min(f.max(qx, qy), k0)), radio)
+    // cápsula (línea con extremos redondeados; un círculo si a == b)
+    let pax = f.sub(px, a0)
+    let pay = f.sub(py, a1)
+    let bax = f.sub(a2, a0)
+    let bay = f.sub(a3, a1)
+    let h = f.clamp(f.div(f.add(f.mul(pax, bax), f.mul(pay, bay)), f.max(f.add(f.mul(bax, bax), f.mul(bay, bay)), keps)), k0, k1)
+    let dx = f.sub(pax, f.mul(bax, h))
+    let dy = f.sub(pay, f.mul(bay, h))
+    let d_cap = f.sub(f.sqrt(f.add(f.mul(dx, dx), f.mul(dy, dy))), radio)
+    let es_cap = m.id()
+    m.op(OP_FORD_GREATER_THAN, [bool_t, es_cap, tipo, k05])
+    let d = m.id()
+    m.op(OP_SELECT, [c.f32_t, d, es_cap, d_cap, d_caja])
+    // contorno: |d| - grosor/2 si grosor > 0
+    let con_borde = m.id()
+    m.op(OP_FORD_GREATER_THAN, [bool_t, con_borde, grosor, k0])
+    let d_borde = f.sub(f.abs(d), f.mul(grosor, k05))
+    let d2 = m.id()
+    m.op(OP_SELECT, [c.f32_t, d2, con_borde, d_borde, d])
+    let cobertura = f.clamp(f.sub(k05, d2), k0, k1)
+    let alfa = f.mul(cobertura, f.extract(p2, 3))
+    let col = m.id()
+    m.op(OP_COMPOSITE_CONSTRUCT, [c.v4, col, f.extract(p2, 0), f.extract(p2, 1), f.extract(p2, 2), alfa])
+    m.op(OP_STORE, [salida, col])
+    m.op(OP_RETURN)
+    m.op(OP_FUNCTION_END)
+    return m.binary()
+
+test "bits de f32 y textos"
+    assert_eq(f32_bits(1.0), 0x3F800000)
+    assert_eq(f32_bits(0.5), 0x3F000000)
+    assert_eq(f32_bits(-2.0), 0xC0000000)
+    assert_eq(f32_bits(1.3), 0x3FA66666)
+    assert_eq(f32_bits(0.7), 0x3F333333)
+    assert_eq(text_words("main"), [0x6E69616D, 0])
+
+test "shaders de formas"
+    let v = shapes_vertex()
+    let f = shapes_fragment()
+    assert_eq(v[0], 0x07230203)
+    assert(v.len > 100 and f.len > 200)

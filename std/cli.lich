@@ -1,0 +1,154 @@
+# cli — analizador de argumentos para programas de terminal.
+#
+#   use cli
+#   fn main()
+#       var app = cli.App("convertir", "Convierte imágenes")
+#       app.flag("verbose", "v", "muestra más información")
+#       app.option("salida", "o", "carpeta de salida", "out")
+#       app.positional("archivo", "imagen a convertir")
+#       let args = app.parse()           # --help y errores se gestionan solos
+#       print(args.get("salida"), args.has("verbose"), args.pos(0))
+
+use os
+use term
+
+struct Spec
+    name: str
+    short: str
+    help: str
+    default: str
+    is_flag: bool
+    is_positional: bool
+
+struct Args
+    values: {str: str}
+    positionals: [str]
+
+    ## Valor de una opción ("" si no se dio y no tiene valor por defecto).
+    fn get(self, name: str) -> str => self.values.get(name, "")
+    fn get_int(self, name: str) -> i64 => self.get(name).to_int()
+    fn get_float(self, name: str) -> f64 => self.get(name).to_float()
+    ## ¿Se pasó la bandera/opción?
+    fn has(self, name: str) -> bool => self.values.has(name)
+    ## Argumento posicional i ("" si no existe).
+    fn pos(self, i: i64) -> str => self.positionals[i] if i < self.positionals.len else ""
+    fn count(self) -> i64 => self.positionals.len
+
+struct App
+    name: str
+    about: str
+    version: str = "0.1.0"
+    specs: [Spec]
+
+    fn flag(self, name: str, short: str, help: str) => self.specs.push(Spec(name, short, help, "", true, false))
+    fn option(self, name: str, short: str, help: str, default: str = "")
+        self.specs.push(Spec(name, short, help, default, false, false))
+    fn positional(self, name: str, help: str) => self.specs.push(Spec(name, "", help, "", false, true))
+
+    fn usage(self) -> str
+        var u = "{term.bold("Uso:")} {self.name}"
+        var has_opts = false
+        for s in self.specs
+            if s.is_positional
+                u += " <{s.name}>"
+            else
+                has_opts = true
+        if has_opts => u += " [opciones]"
+        u += "\n\n{self.about}\n"
+        var args_txt = ""
+        var opts_txt = ""
+        for s in self.specs
+            if s.is_positional
+                args_txt += "  {term.cyan(s.name.pad_right(20))} {s.help}\n"
+            else
+                let short = "-{s.short}, " if not s.short.is_empty() else "    "
+                let val = "" if s.is_flag else " <valor>"
+                let def = term.gray(" (por defecto: {s.default})") if not s.default.is_empty() else ""
+                opts_txt += "  {term.cyan((short + "--" + s.name + val).pad_right(26))} {s.help}{def}\n"
+        if not args_txt.is_empty() => u += "\n{term.bold("Argumentos:")}\n" + args_txt
+        u += "\n{term.bold("Opciones:")}\n" + opts_txt
+        u += "  {term.cyan("-h, --help".pad_right(26))} muestra esta ayuda\n"
+        u += "  {term.cyan("    --version".pad_right(26))} muestra la versión\n"
+        return u
+
+    fn fail(self, msg: str)
+        eprint(term.red("error: ") + msg)
+        eprint(term.gray("usa '{self.name} --help' para ver las opciones"))
+        os.exit(2)
+
+    fn _find(self, key: str, by_short: bool) -> i64
+        for i, s in self.specs
+            if s.is_positional => continue
+            if by_short and s.short == key => return i
+            if not by_short and s.name == key => return i
+        return -1
+
+    ## Analiza los argumentos del programa.
+    fn parse(self) -> Args => self.parse_list(os.args())
+
+    fn parse_list(self, argv: [str]) -> Args
+        var a = Args()
+        for s in self.specs
+            if not s.is_positional and not s.default.is_empty() => a.values[s.name] = s.default
+        var i = 1
+        var only_pos = false
+        while i < argv.len
+            let x = argv[i]
+            i += 1
+            if only_pos or not x.starts_with("-") or x == "-"
+                a.positionals.push(x)
+                continue
+            if x == "--"
+                only_pos = true
+                continue
+            if x == "-h" or x == "--help"
+                print(self.usage())
+                os.exit(0)
+            if x == "--version"
+                print("{self.name} {self.version}")
+                os.exit(0)
+            var key = x.remove_prefix("--") if x.starts_with("--") else x.remove_prefix("-")
+            var value = ""
+            var has_value = false
+            let eq = key.find("=")
+            if eq >= 0
+                value = key[eq + 1..]
+                key = key[0..eq]
+                has_value = true
+            let idx = self._find(key, not x.starts_with("--"))
+            if idx < 0
+                self.fail("opción desconocida '{x}'")
+                continue
+            let s = self.specs[idx]
+            if s.is_flag
+                a.values[s.name] = "true"
+            else
+                if not has_value
+                    if i >= argv.len => self.fail("la opción --{s.name} necesita un valor")
+                    value = argv[i] if i < argv.len else ""
+                    i += 1
+                a.values[s.name] = value
+        var npos = 0
+        for s in self.specs
+            if s.is_positional => npos += 1
+        if a.positionals.len < npos
+            var falta = ""
+            var k = 0
+            for s in self.specs
+                if s.is_positional
+                    if k == a.positionals.len => falta = s.name
+                    k += 1
+            self.fail("falta el argumento <{falta}>")
+        return a
+
+test "argumentos"
+    var app = App("demo", "prueba")
+    app.flag("verbose", "v", "detallado")
+    app.option("salida", "o", "carpeta", "out")
+    app.positional("archivo", "entrada")
+    let a = app.parse_list(["demo", "-v", "foto.png", "--salida=dist"])
+    assert(a.has("verbose"))
+    assert_eq(a.get("salida"), "dist")
+    assert_eq(a.pos(0), "foto.png")
+    let b = app.parse_list(["demo", "x.png"])
+    assert_eq(b.get("salida"), "out")
