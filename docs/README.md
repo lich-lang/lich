@@ -62,6 +62,7 @@ ejercicios con soluciones. Se genera con `lich run tools/build_docs.lich` en
 * [Errores: cómo leerlos](21-errores-comunes.md)
 
 ## Por dentro
+* [Ficha técnica completa](44-ficha-tecnica.md) — todo lo que tiene, lo que no y sus limitaciones
 * [Referencia del lenguaje](20-referencia.md)
 * [Cómo funciona por dentro](23-como-funciona.md)
 * [Cómo mejorar Lich](22-mejorar-lich.md)

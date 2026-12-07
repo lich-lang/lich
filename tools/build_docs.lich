@@ -24,7 +24,7 @@ const PARTES = [
     ["Librerías y frameworks", "12 13 34 14 15 35 16 33 42 43"],
     ["Herramientas", "18 30 32 27 17 19 11 36"],
     ["Practicar", "37 38 39 21"],
-    ["Por dentro", "20 23 22 24"],
+    ["Por dentro", "44 20 23 22 24"],
 ]
 
 const KW = "fn|let|var|const|struct|class|interface|enum|if|elif|else|while|for|in|loop|break|continue|return|match|use|from|as|and|or|not|defer|new|sizeof|extern|op|by|test|type|link|cinclude|csource|pub|private|every|after|repeat|swap|auto|tweak|bench|is|init|deinit|then|inline|export|hot|cold|unchecked|noinline|prop|abstract|requires|ensures"

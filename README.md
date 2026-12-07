@@ -99,7 +99,7 @@ pueden convivir.
 
 ```powershell
 lich doctor                  # comprueba que todo está listo
-lich new mi_juego -t game    # plantillas: app, game, web, lib, cli
+lich new mi_juego -t game    # plantillas: app, game, web, desktop, engine, lib
 cd mi_juego
 lich run
 ```
