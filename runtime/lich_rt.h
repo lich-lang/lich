@@ -14,7 +14,7 @@
 #include <math.h>
 #include <stdio.h>
 
-#define LICH_RT_VERSION "0.1.0 Alpha.0"
+#define LICH_RT_VERSION "0.2.0 Alpha.0"
 
 /* ---- str: texto UTF-8 inmutable --------------------------------------
  * own = 0 -> estático (literal)  | 1 -> temporal/prestado | 2 -> propio (heap) */

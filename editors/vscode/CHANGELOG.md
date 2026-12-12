@@ -2,6 +2,8 @@
 
 ## 0.2.0
 
+* Fragmentos para el motor 2D: `world`, `platformer`, `topdown`, `events`, `camera2d`, `animator`, `aseprite`, `sequence`, `emitter`, `inputbind`, `music`, `sound`, `savegame`, `pathfind`, `zone`.
+* Plantillas `platformer` y `topdown` en «Nuevo proyecto».
 * Nuevo identificador `lich-lang.lich` (sustituye a `lich-lang.lich-lang`).
 * Detección automática de Lich (entorno virtual, PATH, instalación, copia de desarrollo).
 * Errores en vivo con pista y enlace a `lich explain`.

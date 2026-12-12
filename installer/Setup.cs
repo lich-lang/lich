@@ -26,7 +26,7 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Instalador de Lich")]
 [assembly: AssemblyProduct("Lich")]
 [assembly: AssemblyCompany("Lich")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 
 static class Theme
 {

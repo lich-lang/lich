@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-lich",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Gram?tica tree-sitter del lenguaje Lich",
   "license": "MIT",
   "main": "bindings/node",

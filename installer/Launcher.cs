@@ -21,7 +21,7 @@ using System.Text.RegularExpressions;
 [assembly: System.Reflection.AssemblyTitle("Lich")]
 [assembly: System.Reflection.AssemblyProduct("Lich")]
 [assembly: System.Reflection.AssemblyDescription("Lich: lanzador y gestor de versiones")]
-[assembly: System.Reflection.AssemblyVersion("0.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("0.2.0.0")]
 
 static class Launcher
 {
