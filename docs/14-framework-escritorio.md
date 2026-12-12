@@ -32,7 +32,7 @@ fn main()
     game.close()
 ```
 
-![captura](../assets/captura-escritorio.png)
+![Ventana hecha con ui: botón, deslizador, casilla y campo de texto (examples/escritorio)](img/escritorio.png)
 
 ## Controles
 
