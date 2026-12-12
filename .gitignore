@@ -28,3 +28,6 @@ desktop.ini
 .idea/
 # datos locales de Scrakk Studio
 .scrakk/
+
+# notas personales del creador (no se publican)
+GUIA-PERSONAL.md

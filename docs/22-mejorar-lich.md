@@ -76,7 +76,7 @@ saber programar: describe lo que quieres **como usuario**.
 Abre una sesión con Claude en la carpeta de Lich y pega (rellenando los corchetes):
 
 > Estás trabajando en el lenguaje de programación Lich (carpeta actual).
-> Lee `docs/22-mejorar-lich.md`, `GUIA-PERSONAL.md` y la propuesta `docs/evolucion/[ARCHIVO].md`.
+> Lee `docs/22-mejorar-lich.md`, `docs/23-como-funciona.md` y la propuesta `docs/evolucion/[ARCHIVO].md`.
 > Implementa la propuesta siguiendo la arquitectura existente
 > (lexer → parser → codegen → runtime). Requisitos:
 > 1. Añade un programa de prueba en `tests/` que use la nueva función. La
