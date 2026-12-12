@@ -67,6 +67,32 @@ lich run juego.lich        # compila a código nativo y lo ejecuta
 </tr>
 </table>
 
+## Motor 2D completo (nuevo en 0.2)
+
+Todo lo necesario para hacer un juego 2D de principio a fin: dibujo por lotes con
+shaders, luces y texto TTF; cámara, animaciones fluidas y partículas; física con giros,
+bisagras y cuerdas; mapas de Tiled (también isométricos y hexagonales), A*, audio con
+streaming, controles cambiables, menús, partidas guardadas y una consola de
+depuración que graba y repite partidas. Empieza con `lich new mi_juego -t platformer`
+y lee la [guía del motor 2D](docs/46-guia-motor-2d.md).
+
+<table>
+<tr>
+<td width="50%"><img src="docs/img/motor-cueva.png" alt="Plataformas"><br><sub><b>Plataformas</b> con física, autotiles y A* — <code>examples/cueva.lich</code></sub></td>
+<td width="50%"><img src="docs/img/motor-dibujo2d.png" alt="Luces y sombras"><br><sub><b>Luces y sombras</b>, shaders y texto — <code>examples/dibujo2d.lich</code></sub></td>
+</tr>
+<tr>
+<td><img src="docs/img/motor-giros.png" alt="Física con giros"><br><sub><b>Física con giros</b>, bisagras, cuerdas y muelles</sub></td>
+<td><img src="docs/img/motor-menu.png" alt="Menús y HUD"><br><sub><b>Menús y HUD</b> con teclado, mando y ratón</sub></td>
+</tr>
+</table>
+
+| 10 000 sprites | 5 000 personajes animados | 5 000 cuerpos chocando | Reservas por fotograma |
+|---|---|---|---|
+| **~2 000 FPS** (×28 desde 0.1) | **~750 FPS** | **~320 FPS** | **0** |
+
+<sub>Medido con <code>tools/bench_juego.lich</code> en un portátil con GPU integrada (Adreno X1-45). Detalles en <a href="docs/19-rendimiento.md">Rendimiento</a>.</sub>
+
 ## Lo que hace único a Lich
 
 ```lich
@@ -89,7 +115,7 @@ Y además: contratos `requires`/`ensures` gratis en `--release`, JSON automátic
 en Lich** sin el Vulkan SDK. → [Funciones únicas](docs/25-funciones-unicas.md) ·
 [Lich moderno](docs/41-lenguaje-moderno.md)
 
-## 📦 Instalación
+## Instalación
 
 **Windows 10/11 (x64 y ARM64)** — descarga `LichSetup-<versión>.exe` desde
 [**Releases**](https://github.com/lich-lang/lich/releases/latest) y sigue el asistente.
@@ -113,7 +139,7 @@ python lich/compiler/lich.py run lich/examples/hola.lich
 
 Más detalles en [Instalación](docs/02-instalacion.md).
 
-## 📚 Aprende
+## Aprende
 
 | | |
 |---|---|
@@ -123,7 +149,7 @@ Más detalles en [Instalación](docs/02-instalacion.md).
 | ✍️ [Cuaderno de ejercicios](docs/37-ejercicios.md) | práctica con soluciones |
 | 📄 [Chuleta](docs/39-chuleta.md) | todo el lenguaje en una página |
 
-## 🗂️ El proyecto
+## El proyecto
 
 ```text
 compiler/    compilador (lichc, en Python) y compilador escrito en Lich (en marcha)
@@ -140,14 +166,14 @@ tests/       batería de pruebas
 Cómo funciona por dentro: [Cómo funciona Lich](docs/23-como-funciona.md) ·
 Hoja de ruta: [ROADMAP.md](ROADMAP.md)
 
-## 🚧 Estado
+## Estado
 
-Lich está en **Alpha** (`0.1.0`): el lenguaje y la librería pueden cambiar entre
+Lich está en **Alpha** (`0.2.0`): el lenguaje y la librería pueden cambiar entre
 versiones. Probado en Windows x64 y ARM64; la compilación cruzada a Linux, macOS y
 WebAssembly funciona pero todavía no tiene pruebas automáticas en esas plataformas.
 El compilador de referencia está escrito en Python y se está reescribiendo en Lich.
 
-## 🤝 Contribuir
+## Contribuir
 
 ¡Toda ayuda cuenta, sepas programar o no: corregir una errata, proponer una idea,
 añadir un ejemplo o un módulo! Empieza por [Cómo mejorar Lich](docs/22-mejorar-lich.md).
@@ -157,7 +183,7 @@ Las ideas grandes se discuten como propuestas en [docs/evolucion](docs/evolucion
 lich run tools/run_tests.lich     # antes de enviar un cambio
 ```
 
-## 📜 Licencia y créditos
+## Licencia y créditos
 
 Lich es software libre con licencia **[MIT](LICENSE)**: puedes usarlo, modificarlo y
 distribuirlo, también en proyectos comerciales, **conservando el aviso de copyright**.

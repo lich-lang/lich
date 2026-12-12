@@ -607,6 +607,71 @@ fn main()
 * El rozamiento se combina como en Box2D (raíz del producto): un cuerpo con
   `friction = 0` se desliza por todo.
 
+### Giros y uniones
+
+Los cuerpos no giran salvo que lo pidas con `rotates: true`: así los personajes y lo que
+ya tenías siguen igual. Un cuerpo que gira tiene `angle` (grados, como el giro de
+`game`) y `spin` (grados por segundo), y su momento de inercia se calcula solo según su
+forma y su `mass`.
+
+```lich
+use game
+use physics
+
+fn main()
+    game.open(800, 450, "Giros")
+    var mundo = physics.World(gravity: 900)
+    mundo.add_box(0, 420, 800, 30, is_static: true)
+    let caja = mundo.add_box(100, 100, 32, 32, rotates: true)     # vuelca al caer
+    caja.set_angle(30)
+    let bola = mundo.add_circle(400, 120, 12, rotates: true)
+    mundo.add_rope(bola, nil, 100, x: 400, y: 20)                  # péndulo de cuerda
+    let lampara = mundo.add_box(600, 120, 20, 20, rotates: true)
+    mundo.add_spring(lampara, nil, 80, stiffness: 60, damping: 3, x: 610, y: 20)
+    // un puente: tablas unidas por bisagras, con los extremos clavados al mundo
+    var anterior: physics.Collider = nil
+    for i in 0..8
+        let tabla = mundo.add_box(200 + i as f64 * 40, 300, 40, 8, rotates: true)
+        if anterior == nil
+            mundo.add_hinge(tabla, nil, 200, 304)
+        else
+            mundo.add_hinge(anterior, tabla, 200 + i as f64 * 40, 304)
+        anterior = tabla
+    mundo.add_hinge(anterior, nil, 520, 304)
+    while game.running()
+        mundo.step(game.dt())
+        game.clear(game.DARK)
+        for c in mundo.bodies
+            var puntos: [f64] = []
+            var k = 0
+            while k < c.verts.len
+                puntos.push(c.x + c.verts[k])
+                puntos.push(c.y + c.verts[k + 1])
+                k += 2
+            if c.shape == physics.SHAPE_CIRCLE
+                game.circle_lines(c.x, c.y, c.radius, 1, game.YELLOW)
+            else
+                game.polyline(puntos, 1, game.GREEN, closed: true)
+        for j in mundo.joints => game.line(j.ax(), j.ay(), j.bx(), j.by(), 1, game.ORANGE)
+        game.present()
+    game.close()
+```
+
+| | |
+|---|---|
+| `rotates: true` en `add_box`, `add_circle`, `add_capsule`, `add_polygon` | el cuerpo gira al chocar (en los polígonos, x, y pasa a ser su centro de masas) |
+| `c.angle`, `c.spin`, `c.set_angle(grados)`, `c.angular_damping` | ángulo, velocidad de giro y freno del giro (0,05 por defecto) |
+| `add_hinge(a, b, x, y)` | bisagra en el punto (x, y) del mundo; `b = nil` la clava al mundo |
+| `add_rope(a, b, largo, x, y)` | cuerda entre los centros (o hasta (x, y) si `b = nil`): no se estira más de `largo` |
+| `add_spring(a, b, largo, stiffness, damping, x, y)` | muelle que tira hacia `largo` |
+| `j.ax()`, `j.ay()`, `j.bx()`, `j.by()`, `remove_joint(j)` | puntos de anclaje (para dibujarlos) y quitar una unión |
+| `mundo.joint_iterations` | vueltas para las uniones (4 por defecto; más = cadenas más rígidas) |
+
+`c.verts` son los vértices ya girados (relativos a `c.x, c.y`): sirven para dibujar la
+forma tal cual está. Los cuerpos unidos siguen chocando entre sí; si no quieres que se
+toquen, ponlos en capas que no se vean (`layer`/`mask`). Para mover un cuerpo **fijo**
+girado, usa `set_angle` antes del primer `step`.
+
 ## Mapas de Tiled
 
 `tilemap.load_tiled("nivel.json")` carga mapas del editor [Tiled](https://www.mapeditor.org)
@@ -626,8 +691,27 @@ mapa.draw()
 
 El mapa se dibuja **por trozos** de 32x32 casillas: cada trozo se pinta una vez en un
 lienzo y luego se dibuja entero (las casillas animadas, aparte). `mapa.set(capa, x, y,
-gid)` cambia una casilla y rehace sólo su trozo. No se cargan mapas infinitos ni capas
-comprimidas (en Tiled, elige formato "CSV").
+gid)` cambia una casilla y rehace sólo su trozo.
+
+**Formatos.** Se leen las capas en CSV y en base64, sin comprimir o comprimidas con
+zlib o gzip (zstd no: si lo usas, el error te dice que elijas otra). Los **mapas
+infinitos** se recortan a la zona que tiene casillas y se mueven para empezar en
+(0, 0); `mapa.origin_x` y `mapa.origin_y` dicen cuántos píxeles se movieron (los
+objetos se mueven con el mapa).
+
+**Proyecciones.** Además de los ortogonales, se dibujan mapas **isométricos**,
+**escalonados** y **hexagonales** (`mapa.orientation`), en el orden de Tiled y sólo
+las casillas que se ven. Para pasar de casilla a píxel y al revés en cualquier
+proyección:
+
+```lich
+let centro = mapa.to_screen(3, 2)                 # Point: centro de la casilla (3, 2)
+let c = mapa.to_cell(game.mouse_x(), game.mouse_y())   # Cell: casilla bajo el ratón
+if mapa.inside(c.x, c.y) => print(mapa.get("suelo", c.x, c.y))
+```
+
+`add_to_world` sólo funciona con mapas ortogonales; en los demás, crea los cuerpos con
+`physics.add_polygon` a partir de `to_screen`.
 
 ## Navegación: `nav`
 
@@ -867,6 +951,127 @@ fn main()
     game.close()
     print(profile.report())
 ```
+
+## Menús y HUD: `menu`
+
+Menús de juego que se manejan con teclado (flechas, WASD, Intro, Esc), mando (cruceta,
+stick, A, B) o ratón (pasar por encima, clic, arrastrar), con un resaltado que se
+desliza suavemente. Cada elemento tiene un nombre y se consulta por él:
+
+```lich
+use game
+use menu
+use audio
+
+fn main()
+    game.open(960, 540, "Menú")
+    var m = menu.Menu(title: "Pausa")
+    m.button("seguir", "Seguir")
+    m.label("Sonido")
+    m.slider("musica", "Música", 0.8)
+    m.toggle("pantalla", "Pantalla completa", false)
+    m.choice("idioma", "Idioma", ["Español", "English"], 0)
+    m.button("salir", "Salir")
+    var vida = 100.0
+    var rastro = 100.0
+    var abierto = true
+    while game.running()
+        let dt = game.dt() as f64
+        if abierto
+            m.update(dt)
+            if m.clicked("seguir") or m.back() => abierto = false
+            if m.changed("musica") => audio.group_volume("musica", m.value("musica"))
+            if m.changed("pantalla") => game.fullscreen(m.checked("pantalla"))
+            if m.clicked("salir") => break
+        elif game.key_pressed(game.KEY_ESCAPE)
+            abierto = true
+        if game.key_pressed(game.KEY_H) => vida -= 20
+        rastro = menu.follow(rastro, vida, 40, dt)
+        game.clear(game.DARK)
+        menu.bar(20, 20, 240, 16, vida, 100, game.RED, ghost: rastro)
+        if abierto => m.draw()
+        game.present()
+    game.close()
+```
+
+| Función | Qué hace |
+|---|---|
+| `menu.Menu(title, x, y, theme)` | menú centrado en (x, y), o en la pantalla si son negativos |
+| `button`, `slider(id, texto, valor, min, max, step)`, `toggle`, `choice`, `label` | elementos |
+| `update(dt)` / `draw()` | leer la entrada y dibujar |
+| `clicked(id)`, `changed(id)`, `back()` | qué pasó en este fotograma |
+| `value(id)`, `checked(id)`, `selected(id)`, `selected_text(id)` | valores actuales |
+| `enable(id, on)`, `focused()`, `focus` | desactivar elementos y saber o poner el foco |
+| `menu.Theme(...)` | colores, tamaño de letra, alto de fila, ancho y márgenes |
+| `menu.bar(x, y, w, h, valor, max, color, back, ghost)` | barra de vida o energía; `ghost` muestra lo que se acaba de perder |
+| `menu.follow(actual, objetivo, velocidad, dt)` | hace bajar poco a poco el `ghost` |
+| `menu.Grid(cols, filas, celda)` | rejilla con foco para inventarios: `update`, `draw`, `clicked()`, `focus`, `cell_x(i)`, `cell_y(i)`, `move(dx, dy)` |
+
+El mando que se usa es el primero (0). Mantener pulsada una dirección repite el paso
+tras un momento, como en las consolas.
+
+## Depuración dentro del juego: `debug`
+
+Ver las formas de colisión, los caminos y los valores del juego mientras juegas, una
+consola con órdenes propias y grabar una partida para repetirla igual (muy útil para
+reproducir un fallo):
+
+```lich
+use game
+use physics
+use debug
+
+var vida = 100
+
+fn cmd_vida(args: [str]) -> str
+    if args.len == 0 or not args[0].is_number() => return "uso: vida N"
+    vida = args[0].to_int()
+    return "vida = $vida"
+
+fn main()
+    game.open(800, 450, "Depurar")
+    var mundo = physics.World(gravity: 900)
+    mundo.add_box(0, 420, 800, 30, is_static: true)
+    let caja = mundo.add_box(380, 100, 32, 32)
+    debug.key(game.KEY_F1)                     // F1: mostrar u ocultar
+    debug.console(game.KEY_F2)                 // F2 (o la tecla º / `): consola
+    debug.command("vida", "vida N: cambia la vida", cmd_vida)
+    while game.running()
+        if not debug.console_open() and game.key_pressed(game.KEY_SPACE)
+            caja.vy = -400                     // no salta mientras escribes en la consola
+        mundo.step(game.dt())
+        game.clear(game.DARK)
+        debug.draw_world(mundo)                // dentro de la cámara, si hay
+        debug.watch("caja y", "{caja.y:.1}")
+        debug.watch("vida", "$vida")
+        debug.draw()                           // panel, valores y consola, al final
+        game.present()
+    game.close()
+```
+
+| Función | Qué hace |
+|---|---|
+| `debug.draw_world(mundo)` | formas de colisión: estáticas en gris, dinámicas en verde, disparadores en amarillo, y una raya con la velocidad |
+| `debug.draw_path(camino, celda)` | un camino de `nav.find` sobre casillas de `celda` píxeles |
+| `debug.watch(nombre, valor)` | muestra un valor en el panel durante este fotograma |
+| `debug.draw()` | dibuja el panel de rendimiento, los valores vigilados y la consola |
+| `debug.key(tecla)` | tecla que muestra u oculta todo; `debug.visible` dice si se ve |
+| `debug.console(tecla)` | activa la consola (F2 por defecto); `console_open()`, `show_console(on)` |
+| `debug.command(nombre, ayuda, f)` | orden nueva: `f(args: [str]) -> str` devuelve lo que se muestra |
+| `debug.run("orden args")` | ejecuta una orden desde el código; `debug.log(texto)` escribe en la consola |
+| `debug.record(archivo)` / `debug.replay(archivo)` / `debug.stop()` | graba y repite la entrada |
+| `debug.recording()`, `replaying()`, `frames()` | estado de la grabación |
+
+La consola trae de serie `ayuda`, `fps`, `pausa`, `lento 0.5`, `grabar archivo`,
+`repetir archivo`, `parar` y `limpiar`; las flechas ↑ ↓ recorren lo ya escrito.
+
+**Grabar y repetir.** `debug.record` guarda en cada fotograma el teclado, el ratón, los
+mandos, las letras escritas y el dt real, y pone una semilla nueva en `rand` que también
+guarda. `debug.replay` hace que el juego reciba esa entrada (la ventana sigue
+respondiendo), con el mismo dt y la misma semilla: si el juego usa `game.dt()` y
+`rand`, la partida sale idéntica. Llama a `record`/`replay` antes de crear nada al
+azar. Al acabar la grabación vuelve la entrada real. Sólo en Windows por ahora (con
+raylib devuelven `false`).
 
 ## Ejemplo completo
 

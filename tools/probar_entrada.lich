@@ -1,0 +1,82 @@
+// Prueba de entrada real (teclado, ratón y mando) en un minuto.
+//
+//   lich run tools/probar_entrada.lich
+//
+// La ventana pide una a una las acciones (pulsar Espacio, mover con las flechas, usar un
+// menú con el teclado y con el ratón, escribir en la consola de debug...) y marca en verde
+// cada una que llega bien. Al cerrar escribe un informe en la terminal: copia ese texto
+// si algo sale en rojo. Si tienes mando, también comprueba la cruceta y el botón A.
+use game
+use input
+use menu
+use debug
+
+struct Paso
+    texto: str
+    hecho: bool = false
+
+var pasos: [Paso] = []
+var consola_ok = false
+
+fn cmd_hola(args: [str]) -> str
+    consola_ok = true
+    return "¡la consola funciona!"
+
+fn marca(i: i64)
+    if not pasos[i].hecho
+        pasos[i].hecho = true
+
+fn main()
+    game.open(900, 560, "Lich · prueba de entrada")
+    input.bind("saltar", key: game.KEY_SPACE, button: 0)
+    input.bind_axis("mover", game.KEY_LEFT, game.KEY_RIGHT, pad_axis: 0)
+    input.bind_axis("mover", game.KEY_A, game.KEY_D)
+    debug.console()
+    debug.command("hola", "hola: comprueba la consola", cmd_hola)
+    var m = menu.Menu(title: "Menú de prueba", x: 680, y: 260)
+    m.theme.width = 360
+    m.button("uno", "Botón 1")
+    m.slider("valor", "Deslizador", 0.5)
+    m.toggle("sino", "Interruptor", false)
+    m.button("dos", "Botón 2")
+    for t in ["Pulsa Espacio (o A en el mando)", "Mantén ← y luego →  (o A / D, o el stick)",
+              "En el menú: baja con ↓ hasta «Botón 2» y pulsa Intro",
+              "En el menú: mueve el deslizador con ← → o arrastrándolo con el ratón",
+              "Haz clic con el ratón en «Interruptor»", "Escribe letras: abre la consola con F2 (o º), escribe hola e Intro",
+              "Rueda del ratón", "Mando: cruceta abajo (si tienes mando; si no, ignóralo)"]
+        pasos.push(Paso(t))
+    var izq = false
+    var der = false
+    while game.running()
+        let dt = game.dt() as f64
+        if input.pressed("saltar") and not debug.console_open() => marca(0)
+        let a = input.axis("mover")
+        if a < -0.5 => izq = true
+        if a > 0.5 => der = true
+        if izq and der => marca(1)
+        if not debug.console_open() => m.update(dt)
+        if m.clicked("dos") => marca(2)
+        if m.changed("valor") => marca(3)
+        if m.changed("sino") and game.mouse_pressed(game.MOUSE_LEFT) => marca(4)
+        if consola_ok => marca(5)
+        if game.wheel() != 0 => marca(6)
+        if game.pad_pressed(0, game.PAD_DOWN) => marca(7)
+        game.clear(game.rgb(20, 18, 30))
+        game.text("Prueba de entrada", 30, 24, 26, game.WHITE)
+        for i in 0..pasos.len
+            let p = pasos[i]
+            let y = 80 + i as f64 * 44
+            game.circle(42, y + 10, 9, game.GREEN if p.hecho else game.rgb(90, 80, 110))
+            game.text(p.texto, 62, y, 16, game.WHITE if p.hecho else game.GRAY)
+        game.text("ratón ({game.mouse_x():.0}, {game.mouse_y():.0})   mando: " + ("conectado" if game.pad_connected(0) else "no"),
+                  30, 520, 14, game.GRAY)
+        m.draw()
+        debug.draw()
+        game.present()
+    game.close()
+    var bien = 0
+    print("\nPrueba de entrada:")
+    for p in pasos
+        if p.hecho => bien += 1
+        print(("  ✓ " if p.hecho else "  ✗ ") + p.texto)
+    print("\n  $bien de $(pasos.len) comprobaciones correctas")

@@ -21,7 +21,7 @@ use encoding
 const PARTES = [
     ["Empezar", "00 01 02 03 40 31"],
     ["El lenguaje", "04 05 06 07 28 08 09 10 29 25 26 41"],
-    ["Librerías y frameworks", "12 13 34 14 15 35 16 33 42 43"],
+    ["Librerías y frameworks", "12 46 13 34 14 15 35 16 33 42 43"],
     ["Herramientas", "18 30 32 27 17 19 11 36"],
     ["Practicar", "37 38 39 21"],
     ["Por dentro", "44 20 23 22 24"],
@@ -331,12 +331,18 @@ fn main()
         let cuerpo = md_a_html(md, indice)
         let titulo_html = en_linea(titulos[n])
         let titulo_plano = regex.replace(r"<[^>]+>", titulo_html, "")
-        let ant = "<a class=\"pn prev\" href=\"#doc-" + orden_archivos[n - 1].slice(0, orden_archivos[n - 1].len - 3).lower() + "\">← " + titulos[n - 1] + "</a>" if n > 0 else "<span></span>"
-        let sig = "<a class=\"pn next\" href=\"#doc-" + orden_archivos[n + 1].slice(0, orden_archivos[n + 1].len - 3).lower() + "\">" + titulos[n + 1] + " →</a>" if n + 1 < orden_archivos.len else "<span></span>"
+        let ant = "<a class=\"pn prev\" href=\"#doc-" + orden_archivos[n - 1].slice(0, orden_archivos[n - 1].len - 3).lower() + "\"><small>Anterior</small>← " + en_linea(titulos[n - 1]) + "</a>" if n > 0 else "<span></span>"
+        let sig = "<a class=\"pn next\" href=\"#doc-" + orden_archivos[n + 1].slice(0, orden_archivos[n + 1].len - 3).lower() + "\"><small>Siguiente</small>" + en_linea(titulos[n + 1]) + " →</a>" if n + 1 < orden_archivos.len else "<span></span>"
+        // tiempo de lectura (unas 200 palabras por minuto) y enlace para corregir la página
+        var palabras = 0
+        for w in regex.replace(r"<[^>]+>", cuerpo, " ").split(" ")
+            if w.trim() != "" => palabras += 1
+        let minutos = max(1, palabras / 200)
+        let meta = "<div class=\"meta\"><span>≈ $minutos min de lectura</span><a href=\"https://github.com/lich-lang/lich/edit/main/docs/" + f + "\" target=\"_blank\" rel=\"noopener\">Mejorar esta página ↗</a></div>"
         var sub: [str] = []
         for k in 0..indice.ids.len => sub.push("<a class=\"sub\" href=\"#" + indice.ids[k] + "\">" + indice.titulos[k] + "</a>")
         secciones.push("<section class=\"doc\" id=\"$id\" data-title=\"" + esc_attr(titulo_plano) + "\" data-part=\"" + esc_attr(parte) + "\">" +
-            "<div class=\"crumb\">" + esc(parte) + "</div><h1>" + titulo_html + "</h1>" + cuerpo +
+            "<div class=\"crumb\">" + esc(parte) + "</div><h1>" + titulo_html + "</h1>" + meta + cuerpo +
             "<nav class=\"prevnext\">" + ant + sig + "</nav></section>")
         if parte != ultima
             nav.push("<div class=\"part\">" + esc(parte) + "</div>")

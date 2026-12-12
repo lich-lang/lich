@@ -34,7 +34,8 @@ El lenguaje se llamó Lyra y después Orvyn; como **Lich** la numeración empiez
 - [x] Fase 5: física y mundo (formas, capas, raycast, rejilla espacial, controlador, Tiled, A*)
 - [x] Fase 6: sonido, entrada, datos y organización (OGG, acciones, guardado, recursos, recarga en caliente)
 - [x] Cierre: auditoría completa ([estado del motor 2D](docs/45-estado-motor-2d.md)), `anim` sin reservas, plantillas `platformer` y `topdown`, fragmentos de VS Code, errores más claros
-- [ ] Pasa a 0.2.x: herramientas de depuración en el juego (formas de colisión, consola, grabar y repetir), física con giros, kit de menús de juego (ver el estado del motor 2D)
+- [x] Lo que faltaba del motor: depuración en el juego (`debug`), física con giros y uniones, menús y HUD (`menu`), Tiled completo
+- [ ] Probar `input` con teclas y mandos reales (`tools/probar_entrada.lich`)
 
 ## 0.3 — tipos más potentes
 - [ ] Genéricos en funciones, structs y clases ([LEP-0001](docs/evolucion/LEP-0001-genericos.md))

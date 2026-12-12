@@ -172,6 +172,76 @@ class Collider
     _x1: f64 = 0
     _y1: f64 = 0
     _prev_bottom: f64 = 0
+    ## Giro (opt-in): si `rotates` es true, el cuerpo gira al chocar. `angle` en grados
+    ## (como el giro de game) y `spin` en grados por segundo. `angular_damping` frena el
+    ## giro poco a poco (0 = nada).
+    rotates: bool = false
+    angle: f64 = 0
+    spin: f64 = 0
+    angular_damping: f64 = 0.05
+    _lv: [f64]                # vértices sin girar
+    _ii: f64 = -1             # inversa del momento de inercia (rad); -1 = sin calcular
+    _ii_masa: f64 = 0
+    _ang_hecho: f64 = 0       # ángulo con el que están calculados `verts`
+
+    ## Gira el cuerpo a `deg` grados (también puedes cambiar `angle` sin más).
+    fn set_angle(self, deg: f64)
+        self.angle = deg
+        self._girar()
+
+    # recalcula `verts` a partir de los vértices sin girar
+    fn _girar(self)
+        if self._lv.len != self.verts.len
+            self._lv = self.verts.clone()
+            self._ang_hecho = 0
+        if self.angle == self._ang_hecho => return
+        let r = self.angle * 0.017453292519943295
+        let co = math.cos(r)
+        let si = math.sin(r)
+        var i = 0
+        while i < self._lv.len
+            let x = self._lv[i]
+            let y = self._lv[i + 1]
+            self.verts[i] = x * co - y * si
+            self.verts[i + 1] = x * si + y * co
+            i += 2
+        self._ang_hecho = self.angle
+        self._aabb()
+
+    # inversa del momento de inercia, según la forma (alrededor de x, y)
+    fn _inercia_inv(self) -> f64
+        if self.is_static or not self.rotates => return 0
+        if self._ii >= 0 and self._ii_masa == self.mass => return self._ii
+        if self._lv.len != self.verts.len => self._lv = self.verts.clone()
+        let m = max(self.mass, 0.0001)
+        let n = self._lv.len / 2
+        var inercia = 0.0
+        if n == 1
+            inercia = m * self.radius * self.radius / 2
+        elif n == 2
+            // cápsula: como una caja de (2r) x (segmento + 2r)
+            let dx = self._lv[2] - self._lv[0]
+            let dy = self._lv[3] - self._lv[1]
+            let largo = (dx * dx + dy * dy).sqrt() + 2 * self.radius
+            let ancho = 2 * self.radius
+            inercia = m * (largo * largo + ancho * ancho) / 12
+        else
+            var num = 0.0
+            var den = 0.0
+            for i in 0..n
+                let j = (i + 1) % n
+                let x1 = self._lv[i * 2]
+                let y1 = self._lv[i * 2 + 1]
+                let x2 = self._lv[j * 2]
+                let y2 = self._lv[j * 2 + 1]
+                let cr = (x1 * y2 - x2 * y1).abs()
+                num += cr * (x1 * x1 + x1 * x2 + x2 * x2 + y1 * y1 + y1 * y2 + y2 * y2)
+                den += cr
+            inercia = m * num / (6 * den) if den > 0 else m
+            if self.radius > 0 => inercia += m * self.radius * self.radius / 2
+        self._ii = 1 / max(inercia, 0.000001)
+        self._ii_masa = self.mass
+        return self._ii
 
     fn _aabb(self)
         var x0 = 1e300
@@ -214,6 +284,53 @@ struct Hit
     t: f64 = 1                # fracción del recorrido (0 = el origen, 1 = el final)
     body: Collider = nil
 
+const JOINT_HINGE = 0
+const JOINT_ROPE = 1
+const JOINT_SPRING = 2
+
+## Una unión entre dos cuerpos (b puede ser nil: unido a un punto fijo del mundo).
+## Bisagra: los dos puntos de anclaje no se separan (pueden girar). Cuerda: no se separan
+## más de `length`. Muelle: tira hacia `length` con `stiffness` y se frena con `damping`.
+class Joint
+    kind: i64
+    a: Collider
+    b: Collider = nil
+    length: f64 = 0
+    stiffness: f64 = 0
+    damping: f64 = 0
+    active: bool = true
+    _lax: f64 = 0            // anclajes en coordenadas de cada cuerpo (sin girar)
+    _lay: f64 = 0
+    _lbx: f64 = 0
+    _lby: f64 = 0
+
+    ## Punto de anclaje en el cuerpo a (en el mundo).
+    fn ax(self) -> f64 => _ancla_x(self.a, self._lax, self._lay)
+    fn ay(self) -> f64 => _ancla_y(self.a, self._lax, self._lay)
+    ## Punto de anclaje en el cuerpo b (o el punto fijo del mundo).
+    fn bx(self) -> f64 => _ancla_x(self.b, self._lbx, self._lby)
+    fn by(self) -> f64 => _ancla_y(self.b, self._lbx, self._lby)
+
+fn _ancla_x(c: Collider, lx: f64, ly: f64) -> f64
+    if c == nil => return lx
+    if c.angle == 0 => return c.x + lx
+    let r = c.angle * 0.017453292519943295
+    return c.x + lx * math.cos(r) - ly * math.sin(r)
+fn _ancla_y(c: Collider, lx: f64, ly: f64) -> f64
+    if c == nil => return ly
+    if c.angle == 0 => return c.y + ly
+    let r = c.angle * 0.017453292519943295
+    return c.y + lx * math.sin(r) + ly * math.cos(r)
+// punto del mundo -> coordenadas del cuerpo sin girar
+fn _local_x(c: Collider, px: f64, py: f64) -> f64
+    if c == nil => return px
+    let r = -c.angle * 0.017453292519943295
+    return (px - c.x) * math.cos(r) - (py - c.y) * math.sin(r)
+fn _local_y(c: Collider, px: f64, py: f64) -> f64
+    if c == nil => return py
+    let r = -c.angle * 0.017453292519943295
+    return (px - c.x) * math.sin(r) + (py - c.y) * math.cos(r)
+
 class World
     gravity: f64 = 900
     gravity_x: f64 = 0
@@ -238,6 +355,11 @@ class World
     _pa: [f64] = [0.0, 0.0]               # listas de trabajo reutilizadas (sin reservar memoria en cada prueba)
     _pb: [f64] = [0.0, 0.0]
     _q: [f64] = [0.0, 0.0]
+    _cp: [f64] = [0.0, 0.0, 0.0, 0.0]     // puntos de contacto (x, y) del último choque con giro
+    _ncp: i64 = 0
+    joints: [Joint]
+    ## Vueltas para las uniones en cada vuelta de resolución (más = cadenas más rígidas).
+    joint_iterations: i64 = 4
 
     fn _add(self, c: Collider) -> Collider
         c.id = self.bodies.len
@@ -249,34 +371,38 @@ class World
 
     ## Caja de w x h con su esquina superior izquierda en (x, y) (x, y del cuerpo = su centro).
     fn add_box(self, x: f64, y: f64, w: f64, h: f64, is_static: bool = false, one_way: bool = false, trigger: bool = false,
-               bullet: bool = false) -> Collider
+               bullet: bool = false, rotates: bool = false) -> Collider
         requires w > 0 and h > 0, "physics.add_box: el ancho y el alto deben ser mayores que 0"
-        var c = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_BOX, is_static: is_static, one_way: one_way, trigger: trigger, bullet: bullet)
+        var c = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_BOX, is_static: is_static, one_way: one_way, trigger: trigger, bullet: bullet,
+                         rotates: rotates)
         c.verts = [-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2]
         return self._add(c)
 
     ## Círculo de radio r con centro en (x, y).
-    fn add_circle(self, x: f64, y: f64, r: f64, is_static: bool = false, trigger: bool = false, bullet: bool = false) -> Collider
+    fn add_circle(self, x: f64, y: f64, r: f64, is_static: bool = false, trigger: bool = false, bullet: bool = false,
+                  rotates: bool = false) -> Collider
         requires r > 0, "physics.add_circle: el radio debe ser mayor que 0"
-        var c = Collider(x: x, y: y, shape: SHAPE_CIRCLE, radius: r, is_static: is_static, trigger: trigger, bullet: bullet)
+        var c = Collider(x: x, y: y, shape: SHAPE_CIRCLE, radius: r, is_static: is_static, trigger: trigger, bullet: bullet, rotates: rotates)
         c.verts = [0.0, 0.0]
         return self._add(c)
 
     ## Cápsula vertical de w x h (ideal para personajes: no se engancha en los bordes)
     ## con su esquina superior izquierda en (x, y).
-    fn add_capsule(self, x: f64, y: f64, w: f64, h: f64, is_static: bool = false, trigger: bool = false) -> Collider
+    fn add_capsule(self, x: f64, y: f64, w: f64, h: f64, is_static: bool = false, trigger: bool = false, rotates: bool = false) -> Collider
         requires w > 0 and h >= w, "physics.add_capsule: hace falta ancho > 0 y alto >= ancho"
         let r = w / 2
-        var c = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_CAPSULE, radius: r, is_static: is_static, trigger: trigger)
+        var c = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_CAPSULE, radius: r, is_static: is_static, trigger: trigger, rotates: rotates)
         c.verts = [0.0, -(h / 2 - r), 0.0, h / 2 - r]
         return self._add(c)
 
     ## Polígono convexo con los puntos en pares (relativos a x, y). Para rampas:
     ## add_polygon([0.0, 0, 200, 0, 200, -80], x: 400, y: 500, is_static: true).
+    ## Con rotates: true el cuerpo gira alrededor de su centro de masas: x, y pasa a ser ese
+    ## centro (y los puntos se recolocan a su alrededor).
     fn add_polygon(self, points: [f64], x: f64 = 0, y: f64 = 0, is_static: bool = false, one_way: bool = false,
-                   trigger: bool = false) -> Collider
+                   trigger: bool = false, rotates: bool = false) -> Collider
         requires points.len >= 6 and points.len % 2 == 0, "physics.add_polygon: hacen falta al menos 3 puntos (6 números, en pares x, y)"
-        var c = Collider(x: x, y: y, shape: SHAPE_POLYGON, is_static: is_static, one_way: one_way, trigger: trigger)
+        var c = Collider(x: x, y: y, shape: SHAPE_POLYGON, is_static: is_static, one_way: one_way, trigger: trigger, rotates: rotates)
         c.verts = points.clone()
         // sentido de los vértices: horario en pantalla (y hacia abajo)
         var area = 0.0
@@ -292,6 +418,26 @@ class World
                 inv.push(points[k * 2 + 1])
                 k -= 1
             c.verts = inv
+        if rotates
+            // centro de masas del polígono
+            let m = c.verts.len / 2
+            var a2 = 0.0
+            var gx = 0.0
+            var gy = 0.0
+            for i in 0..m
+                let j = (i + 1) % m
+                let cr = c.verts[i * 2] * c.verts[j * 2 + 1] - c.verts[j * 2] * c.verts[i * 2 + 1]
+                a2 += cr
+                gx += (c.verts[i * 2] + c.verts[j * 2]) * cr
+                gy += (c.verts[i * 2 + 1] + c.verts[j * 2 + 1]) * cr
+            if a2.abs() > 1e-9
+                gx /= 3 * a2
+                gy /= 3 * a2
+                for i in 0..m
+                    c.verts[i * 2] -= gx
+                    c.verts[i * 2 + 1] -= gy
+                c.x += gx
+                c.y += gy
         return self._add(c)
 
     ## Añade como cuerpos fijos las casillas sólidas de una rejilla (cells[y * w + x] != 0),
@@ -334,6 +480,203 @@ class World
     fn remove(self, c: Collider)
         c.active = false
         if c.is_static => self._static_dirty = true
+
+    ## Bisagra: une a y b por el punto del mundo (x, y); pueden girar alrededor de él.
+    ## b = nil la clava a ese punto del mundo (una puerta, un péndulo).
+    fn add_hinge(self, a: Collider, b: Collider, x: f64, y: f64) -> Joint
+        var j = Joint(JOINT_HINGE, a, b: b)
+        j._lax = _local_x(a, x, y)
+        j._lay = _local_y(a, x, y)
+        j._lbx = _local_x(b, x, y)
+        j._lby = _local_y(b, x, y)
+        self.joints.push(j)
+        return j
+
+    ## Cuerda de largo `length` entre el centro de a y el de b (o el punto (x, y) del
+    ## mundo si b es nil). Si no das largo, el de la distancia actual.
+    fn add_rope(self, a: Collider, b: Collider, length: f64 = -1, x: f64 = 0, y: f64 = 0) -> Joint
+        var j = Joint(JOINT_ROPE, a, b: b)
+        self._anclas_centro(j, x, y)
+        j.length = length if length >= 0 else self._distancia(j)
+        self.joints.push(j)
+        return j
+
+    ## Muelle entre los centros de a y b (o el punto (x, y) si b es nil) que tira hacia
+    ## `length` (si no lo das, la distancia actual).
+    fn add_spring(self, a: Collider, b: Collider, length: f64 = -1, stiffness: f64 = 200, damping: f64 = 10,
+                  x: f64 = 0, y: f64 = 0) -> Joint
+        var j = Joint(JOINT_SPRING, a, b: b, stiffness: stiffness, damping: damping)
+        self._anclas_centro(j, x, y)
+        j.length = length if length >= 0 else self._distancia(j)
+        self.joints.push(j)
+        return j
+
+    ## Quita una unión.
+    fn remove_joint(self, j: Joint) => j.active = false
+
+    fn _anclas_centro(self, j: Joint, x: f64, y: f64)
+        j._lax = 0
+        j._lay = 0
+        j._lbx = 0 if j.b != nil else x
+        j._lby = 0 if j.b != nil else y
+
+    fn _distancia(self, j: Joint) -> f64
+        let dx = j.bx() - j.ax()
+        let dy = j.by() - j.ay()
+        return (dx * dx + dy * dy).sqrt()
+
+    // muelles: fuerza a lo largo de la unión (antes de mover los cuerpos)
+    fn _muelles(self, dt: f64)
+        for j in self.joints
+            if not j.active or j.kind != JOINT_SPRING or not j.a.active => continue
+            let b = j.b
+            let ax = j.ax()
+            let ay = j.ay()
+            let bx = j.bx()
+            let by = j.by()
+            var dx = bx - ax
+            var dy = by - ay
+            let d = (dx * dx + dy * dy).sqrt()
+            if d < 1e-6 => continue
+            dx /= d
+            dy /= d
+            let ia = 0.0 if j.a.is_static else 1 / max(j.a.mass, 0.0001)
+            let ib = 0.0 if b == nil or b.is_static else 1 / max(b.mass, 0.0001)
+            let bvx = b.vx if b != nil else 0.0
+            let bvy = b.vy if b != nil else 0.0
+            let vn = (bvx - j.a.vx) * dx + (bvy - j.a.vy) * dy
+            let f = j.stiffness * (d - j.length) + j.damping * vn
+            let jx = -dx * f * dt
+            let jy = -dy * f * dt
+            j.a.vx -= jx * ia
+            j.a.vy -= jy * ia
+            j.a.spin -= ((ax - j.a.x) * jy - (ay - j.a.y) * jx) * j.a._inercia_inv() * 57.29577951308232
+            if b != nil
+                b.vx += jx * ib
+                b.vy += jy * ib
+                b.spin += ((bx - b.x) * jy - (by - b.y) * jx) * b._inercia_inv() * 57.29577951308232
+
+    // bisagras y cuerdas: corrigen posición (y giro) y quitan la velocidad que las rompe
+    fn _uniones(self)
+        for j in self.joints
+            if not j.active or j.kind == JOINT_SPRING or not j.a.active => continue
+            let a = j.a
+            let b = j.b
+            let ax = j.ax()
+            let ay = j.ay()
+            let bx = j.bx()
+            let by = j.by()
+            if j.kind == JOINT_HINGE
+                self._bisagra(j, ax, ay, bx, by)
+                continue
+            var nx = bx - ax
+            var ny = by - ay
+            let d = (nx * nx + ny * ny).sqrt()
+            var c = d
+            if j.kind == JOINT_ROPE
+                if d <= j.length => continue
+                c = d - j.length
+            if d > 1e-9
+                nx /= d
+                ny /= d
+            else
+                continue
+            let ia = 0.0 if a.is_static else 1 / max(a.mass, 0.0001)
+            let ib = 0.0 if b == nil or b.is_static else 1 / max(b.mass, 0.0001)
+            let iia = a._inercia_inv()
+            let iib = b._inercia_inv() if b != nil else 0.0
+            let rax = ax - a.x
+            let ray = ay - a.y
+            let rbx = bx - b.x if b != nil else 0.0
+            let rby = by - b.y if b != nil else 0.0
+            let ran = rax * ny - ray * nx
+            let rbn = rbx * ny - rby * nx
+            let w = ia + ib + iia * ran * ran + iib * rbn * rbn
+            if w <= 0 => continue
+            // posición
+            let l = c / w
+            a.x += nx * l * ia
+            a.y += ny * l * ia
+            a.angle += iia * ran * l * 57.29577951308232
+            if b != nil
+                b.x -= nx * l * ib
+                b.y -= ny * l * ib
+                b.angle -= iib * rbn * l * 57.29577951308232
+            // velocidad relativa de los anclajes
+            let wa = a.spin * 0.017453292519943295
+            let wb = b.spin * 0.017453292519943295 if b != nil else 0.0
+            let bvx = (b.vx - wb * rby) if b != nil else 0.0
+            let bvy = (b.vy + wb * rbx) if b != nil else 0.0
+            var vx = bvx - (a.vx - wa * ray)
+            var vy = bvy - (a.vy + wa * rax)
+            if j.kind == JOINT_ROPE
+                let vn = vx * nx + vy * ny
+                if vn <= 0 => continue
+                vx = nx * vn
+                vy = ny * vn
+            let v = (vx * vx + vy * vy).sqrt()
+            if v < 1e-9 => continue
+            let ux = vx / v
+            let uy = vy / v
+            let rau = rax * uy - ray * ux
+            let rbu = rbx * uy - rby * ux
+            let k = ia + ib + iia * rau * rau + iib * rbu * rbu
+            if k <= 0 => continue
+            let jx = -ux * v / k
+            let jy = -uy * v / k
+            a.vx -= jx * ia
+            a.vy -= jy * ia
+            a.spin -= (rax * jy - ray * jx) * iia * 57.29577951308232
+            if b != nil
+                b.vx += jx * ib
+                b.vy += jy * ib
+                b.spin += (rbx * jy - rby * jx) * iib * 57.29577951308232
+
+    // bisagra: restricción de punto (2x2), en posición y en velocidad
+    fn _bisagra(self, j: Joint, ax: f64, ay: f64, bx: f64, by: f64)
+        let a = j.a
+        let b = j.b
+        let ia = 0.0 if a.is_static else 1 / max(a.mass, 0.0001)
+        let ib = 0.0 if b == nil or b.is_static else 1 / max(b.mass, 0.0001)
+        let iia = a._inercia_inv()
+        let iib = b._inercia_inv() if b != nil else 0.0
+        let rax = ax - a.x
+        let ray = ay - a.y
+        let rbx = bx - b.x if b != nil else 0.0
+        let rby = by - b.y if b != nil else 0.0
+        let k11 = ia + ib + iia * ray * ray + iib * rby * rby
+        let k12 = -iia * rax * ray - iib * rbx * rby
+        let k22 = ia + ib + iia * rax * rax + iib * rbx * rbx
+        let det = k11 * k22 - k12 * k12
+        if det.abs() < 1e-12 => return
+        // posición: mover los anclajes hasta juntarlos
+        let cx = bx - ax
+        let cy = by - ay
+        let lx = (k22 * cx - k12 * cy) / det
+        let ly = (-k12 * cx + k11 * cy) / det
+        a.x += lx * ia
+        a.y += ly * ia
+        a.angle += iia * (rax * ly - ray * lx) * 57.29577951308232
+        if b != nil
+            b.x -= lx * ib
+            b.y -= ly * ib
+            b.angle -= iib * (rbx * ly - rby * lx) * 57.29577951308232
+        // velocidad: los anclajes se mueven igual
+        let wa = a.spin * 0.017453292519943295
+        let wb = b.spin * 0.017453292519943295 if b != nil else 0.0
+        let bvx = (b.vx - wb * rby) if b != nil else 0.0
+        let bvy = (b.vy + wb * rbx) if b != nil else 0.0
+        let vx = bvx - (a.vx - wa * ray)
+        let vy = bvy - (a.vy + wa * rax)
+        let jx = -(k22 * vx - k12 * vy) / det
+        let jy = -(-k12 * vx + k11 * vy) / det
+        a.vx -= jx * ia
+        a.vy -= jy * ia
+        a.spin -= (rax * jy - ray * jx) * iia * 57.29577951308232
+        if b != nil
+            b.vx += jx * ib
+            b.vy += jy * ib
+            b.spin += (rbx * jy - rby * jx) * iib * 57.29577951308232
 
     ## Eventos del último step (ENTER, STAY, EXIT).
     fn events(self) -> [Event] => self._events
@@ -525,12 +868,12 @@ class World
             if nx > 0.7 => b.on_wall_left = true
         // en suelos que se pueden pisar (rampas) contra algo fijo, se empuja en vertical:
         // así un personaje parado en una rampa no resbala
-        if b.is_static and ny > 0.5 and not a.is_static
+        if b.is_static and ny > 0.5 and not a.is_static and not a.rotates
             a.y -= d / ny
             if a.vy > 0 => a.vy = 0
             a._aabb()
             return
-        if a.is_static and ny < -0.5 and not b.is_static
+        if a.is_static and ny < -0.5 and not b.is_static and not b.rotates
             b.y -= d / -ny
             if b.vy > 0 => b.vy = 0
             b._aabb()
@@ -540,6 +883,12 @@ class World
         a.y -= ny * d * ia / suma
         b.x += nx * d * ib / suma
         b.y += ny * d * ib / suma
+        if a.rotates or b.rotates
+            self._contactos(a, b, nx, ny)
+            for k in 0..self._ncp => self._impulso(a, b, nx, ny, self._cp[k * 2], self._cp[k * 2 + 1], ia, ib)
+            if ia > 0 => a._aabb()
+            if ib > 0 => b._aabb()
+            return
         // velocidad: quitar lo que entra en el otro (con rebote) y rozamiento
         let rvx = b.vx - a.vx
         let rvy = b.vy - a.vy
@@ -563,6 +912,130 @@ class World
         if ia > 0 => a._aabb()
         if ib > 0 => b._aabb()
 
+    # Puntos de contacto (1 o 2) entre a y b con la normal n (de a hacia b), en _cp/_ncp.
+    # Se toman los vértices más hundidos de cada uno; si los dos tocan con una cara, los
+    # extremos del tramo que comparten (así una caja apoyada no se balancea).
+    fn _contactos(self, a: Collider, b: Collider, nx: f64, ny: f64)
+        let tx = -ny
+        let ty = nx
+        // a: lo más adelantado según n; b: lo más atrasado
+        var amax = -1e300
+        var bmin = 1e300
+        var i = 0
+        while i < a.verts.len
+            amax = max(amax, (a.x + a.verts[i]) * nx + (a.y + a.verts[i + 1]) * ny)
+            i += 2
+        i = 0
+        while i < b.verts.len
+            bmin = min(bmin, (b.x + b.verts[i]) * nx + (b.y + b.verts[i + 1]) * ny)
+            i += 2
+        let tol = 0.5
+        var na = 0
+        var nb = 0
+        var a_lo = 1e300
+        var a_hi = -1e300
+        var b_lo = 1e300
+        var b_hi = -1e300
+        var ax1 = 0.0
+        var ay1 = 0.0
+        var bx1 = 0.0
+        var by1 = 0.0
+        i = 0
+        while i < a.verts.len
+            let px = a.x + a.verts[i]
+            let py = a.y + a.verts[i + 1]
+            if px * nx + py * ny >= amax - tol
+                na += 1
+                ax1 = px
+                ay1 = py
+                let u = px * tx + py * ty
+                a_lo = min(a_lo, u)
+                a_hi = max(a_hi, u)
+            i += 2
+        i = 0
+        while i < b.verts.len
+            let px = b.x + b.verts[i]
+            let py = b.y + b.verts[i + 1]
+            if px * nx + py * ny <= bmin + tol
+                nb += 1
+                bx1 = px
+                by1 = py
+                let u = px * tx + py * ty
+                b_lo = min(b_lo, u)
+                b_hi = max(b_hi, u)
+            i += 2
+        // altura (según n) a la que se ponen los contactos: entre las dos superficies
+        let sa = amax + a.radius
+        let sb = bmin - b.radius
+        let h = (sa + sb) / 2
+        if na >= 2 and nb >= 2
+            let lo = max(a_lo, b_lo)
+            let hi = min(a_hi, b_hi)
+            if lo <= hi
+                self._cp[0] = nx * h + tx * lo
+                self._cp[1] = ny * h + ty * lo
+                self._cp[2] = nx * h + tx * hi
+                self._cp[3] = ny * h + ty * hi
+                self._ncp = 2 if hi - lo > 0.01 else 1
+                return
+        var u = 0.0
+        if na == 1 and nb != 1
+            u = ax1 * tx + ay1 * ty
+        elif nb == 1 and na != 1
+            u = bx1 * tx + by1 * ty
+        else
+            u = ((ax1 + bx1) * tx + (ay1 + by1) * ty) / 2
+        self._cp[0] = nx * h + tx * u
+        self._cp[1] = ny * h + ty * u
+        self._ncp = 1
+
+    # Impulso en un punto de contacto (con giro): rebote y rozamiento.
+    fn _impulso(self, a: Collider, b: Collider, nx: f64, ny: f64, px: f64, py: f64, ia: f64, ib: f64)
+        let iia = a._inercia_inv()
+        let iib = b._inercia_inv()
+        let wa = a.spin * 0.017453292519943295
+        let wb = b.spin * 0.017453292519943295
+        let rax = px - a.x
+        let ray = py - a.y
+        let rbx = px - b.x
+        let rby = py - b.y
+        // velocidad relativa en el punto (v + w x r)
+        let rvx = (b.vx - wb * rby) - (a.vx - wa * ray)
+        let rvy = (b.vy + wb * rbx) - (a.vy + wa * rax)
+        let vn = rvx * nx + rvy * ny
+        if vn >= 0 => return
+        let ran = rax * ny - ray * nx
+        let rbn = rbx * ny - rby * nx
+        let k = ia + ib + ran * ran * iia + rbn * rbn * iib
+        if k <= 0 => return
+        let e = max(a.restitution, b.restitution) if vn < -30 else 0.0      // sin rebote al estar casi quieto
+        let j = -(1 + e) * vn / k / self._ncp as f64
+        self._aplicar(a, b, nx * j, ny * j, rax, ray, rbx, rby, ia, ib, iia, iib)
+        // rozamiento con la velocidad ya corregida
+        let wa2 = a.spin * 0.017453292519943295
+        let wb2 = b.spin * 0.017453292519943295
+        let rvx2 = (b.vx - wb2 * rby) - (a.vx - wa2 * ray)
+        let rvy2 = (b.vy + wb2 * rbx) - (a.vy + wa2 * rax)
+        let tx = -ny
+        let ty = nx
+        let vt = rvx2 * tx + rvy2 * ty
+        let rat = rax * ty - ray * tx
+        let rbt = rbx * ty - rby * tx
+        let kt = ia + ib + rat * rat * iia + rbt * rbt * iib
+        if kt <= 0 => return
+        let mu = (a.friction * b.friction).sqrt()
+        let jt = clamp(-vt / kt, -mu * j, mu * j)
+        self._aplicar(a, b, tx * jt, ty * jt, rax, ray, rbx, rby, ia, ib, iia, iib)
+
+    fn _aplicar(self, a: Collider, b: Collider, jx: f64, jy: f64, rax: f64, ray: f64, rbx: f64, rby: f64,
+                ia: f64, ib: f64, iia: f64, iib: f64)
+        a.vx -= jx * ia
+        a.vy -= jy * ia
+        b.vx += jx * ib
+        b.vy += jy * ib
+        a.spin -= (rax * jy - ray * jx) * iia * 57.29577951308232
+        b.spin += (rbx * jy - rby * jx) * iib * 57.29577951308232
+
     # ------------------------------------------------ simulación
     ## Avanza el mundo `dt` segundos (en pasos de como mucho max_step).
     fn step(self, dt: f64)
@@ -576,6 +1049,7 @@ class World
         self._make_events()
 
     fn _substep(self, dt: f64)
+        if self.joints.len > 0 => self._muelles(dt)
         for c in self.bodies
             if not c.active or c.is_static => continue
             c._prev_bottom = c._y1
@@ -590,6 +1064,11 @@ class World
             else
                 c.x += c.vx * dt
                 c.y += c.vy * dt
+            if c.rotates or c.angle != c._ang_hecho
+                if c.rotates
+                    c.angle += c.spin * dt
+                    if c.angular_damping > 0 => c.spin *= max(0.0, 1 - c.angular_damping * dt)
+                c._girar()
             c._aabb()
         for it in 0..self.iterations
             // dinámicos entre sí: claves (celda, cuerpo) ordenadas; los de la misma celda se prueban
@@ -628,6 +1107,12 @@ class World
                                 let b = self.bodies[self._skeys[k] & 1048575]
                                 if b.active and self._first_cell(a, b, cx, cy) => self._pair(a, b)
                                 k += 1
+            if self.joints.len > 0
+                for v in 0..self.joint_iterations => self._uniones()
+                for c in self.bodies
+                    if c.active and not c.is_static and (c.rotates or c.angle != c._ang_hecho)
+                        c._girar()
+                        c._aabb()
 
     fn _make_events(self)
         self._events.clear()
@@ -1072,3 +1557,44 @@ test "vista cenital: diagonal no más rápida y se desliza por la pared"
         w.step(1.0 / 60)
     assert(c.x < 100)                          // la pared lo para en x
     assert((c.vy - 70.71).abs() < 0.1)         // pero sigue bajando a su velocidad: se desliza
+
+test "giro: una caja inclinada cae y queda plana y quieta"
+    var w = World(gravity: 900)
+    w.add_box(-200, 100, 400, 40, is_static: true)
+    var c = w.add_box(-16, -60, 32, 32, rotates: true)
+    c.set_angle(30)
+    for i in 0..600 => w.step(1.0 / 60)
+    let resto = ((c.angle % 90) + 90) % 90
+    assert(resto < 2 or resto > 88, "ángulo final {c.angle}")
+    assert(c.spin.abs() < 5, "sigue girando: {c.spin}")
+    assert((c.bottom() - 100).abs() < 2, "no está apoyada: {c.bottom()}")
+
+test "giro: una bola rueda por una rampa"
+    var w = World(gravity: 900)
+    w.add_polygon([0.0, 0, 400, 200, 0, 200], x: 0, y: 0, is_static: true)
+    var b = w.add_circle(40, 0, 10, rotates: true)
+    b.friction = 0.8
+    for i in 0..60 => w.step(1.0 / 60)
+    assert(b.spin > 50, "no rueda: {b.spin}")       // baja hacia la derecha: gira en sentido horario (+)
+
+test "bisagra: un péndulo conserva su largo"
+    var w = World(gravity: 900)
+    var p = w.add_circle(100, 0, 8, rotates: true)
+    w.add_hinge(p, nil, 0, 0)
+    for i in 0..120
+        w.step(1.0 / 60)
+        let d = (p.x * p.x + p.y * p.y).sqrt()
+        assert((d - 100).abs() < 3, "largo {d}")
+    assert(p.y > 20)                         // ha caído y oscila
+
+test "cuerda y muelle"
+    var w = World(gravity: 900)
+    var a = w.add_circle(0, 0, 5)
+    w.add_rope(a, nil, 50, x: 0, y: -50)
+    for i in 0..120 => w.step(1.0 / 60)
+    assert((a.y - 0).abs() < 2, "la cuerda no aguanta: {a.y}")
+    var w2 = World(gravity: 0)
+    var m = w2.add_circle(100, 0, 5)
+    w2.add_spring(m, nil, 50, stiffness: 100, damping: 4, x: 0, y: 0)
+    for i in 0..600 => w2.step(1.0 / 60)
+    assert((m.x - 50).abs() < 2, "el muelle no vuelve a su largo: {m.x}")

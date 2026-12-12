@@ -25,12 +25,14 @@ escribir C y sin herramientas de fuera salvo los editores de arte y de mapas.
 | Animación | `anim`, `sprite` | ✅ | fundido entre fotogramas, estados, eventos sin saltos, Aseprite/TexturePacker; 5 000 personajes en 1,4 ms |
 | Tweens y secuencias | `tween`, `seq` | ✅ | |
 | Partículas | `particles` | ✅ | emisores, curvas, estelas, rebote, 7 efectos hechos |
-| Física | `physics` | 🟡 | cajas, círculos, cápsulas, polígonos, rampas, plataformas de un sentido, capas, disparadores, rayos, rejilla; **sin giros ni articulaciones** |
+| Física | `physics` | ✅ | cajas, círculos, cápsulas, polígonos, rampas, plataformas de un sentido, capas, disparadores, rayos, rejilla; giros opcionales, bisagras, cuerdas y muelles |
 | Personajes | `physics` | ✅ | `Platformer` (coyote time, salto recordado, salto variable) y `TopDown` |
-| Mapas | `tilemap` | 🟡 | Tiled JSON (capas, objetos, animaciones, volteos), trozos, autotiles 16/47; **sin mapas infinitos ni capas comprimidas** |
+| Mapas | `tilemap` | ✅ | Tiled JSON (capas, objetos, animaciones, volteos), CSV o base64 con zlib/gzip, mapas infinitos, isométricos, escalonados y hexagonales, trozos, autotiles 16/47 |
 | Navegación | `nav` | ✅ | A*, línea de visión, campo de visión |
 | Sonido | `audio` | ✅ | grupos, música OGG/WAV en streaming, fundidos, bucles con punto de vuelta, sonido posicional |
-| Entrada | `input` | 🟡 | acciones, ejes, varios mandos, teclas cambiables y guardadas; **probado sólo sin ventana** |
+| Entrada | `input` | 🟡 | acciones, ejes, varios mandos, teclas cambiables y guardadas; **falta probarlo con teclas reales** (`tools/probar_entrada.lich`) |
+| Menús y HUD | `menu` | ✅ | menús con teclado, mando y ratón, deslizadores, interruptores, opciones, barras de vida con rastro, rejilla de inventario |
+| Depuración | `debug` | ✅ | formas de colisión, caminos, valores vigilados, consola con órdenes, grabar y repetir partidas idénticas |
 | Escenas y entidades | `scene` | ✅ | etiquetas, grupos, orden, componentes, cámara propia |
 | Guardado | `save` | ✅ | ranuras con versión, escritura segura, copia y suma de control |
 | Recursos | `res` | ✅ | caché, carga en segundo plano, recarga en caliente |
@@ -58,33 +60,35 @@ Fallos del lenguaje encontrados y corregidos en esta revisión:
 * `anim` reservaba memoria en cada dibujo (unas 7 600 reservas por fotograma con 5 000
   personajes); ahora ninguna, y es un 40 % más rápido.
 
-## 3. Lo que falta para estar completo
+## 3. Lo que se completó después de la auditoría
 
-Por orden de importancia para hacer un juego de principio a fin:
+Los seis puntos que faltaban para cubrir los juegos 2D de plataformas, vista cenital,
+puzles y acción ya están hechos y probados en ventana:
 
-1. **Herramientas de depuración en el juego** ❌: dibujar las formas de colisión, los
-   disparadores y los caminos de `nav`; una consola para cambiar valores; grabar y
-   repetir una partida (las entradas) para reproducir fallos.
-2. **Física con giros** ❌: cuerpos que rotan, articulaciones (bisagras, cuerdas) y
-   resortes. Hoy los cuerpos son de rotación fija, que basta para plataformas y vista
-   cenital pero no para juegos de física.
-3. **Interfaz de juego** 🟡: hay `ui` para aplicaciones, pero no un kit para menús de
-   juego con mando (foco, navegación con cruceta, barras de vida, inventarios).
-4. **Prueba de entrada real** 🟡: `input` funciona sin ventana; falta probarlo con
-   teclas y mandos reales en una sesión interactiva.
-5. **Mapas de Tiled completos** 🟡: mapas infinitos, capas comprimidas (zlib/gzip),
-   mapas isométricos y hexagonales.
-6. **Plantillas de proyecto de juego** ✅ (hecho en esta revisión): además de
-   `lich new -t game`, ahora hay `-t platformer` y `-t topdown`, con física, cámara,
-   animación, controles cambiables y, en la cenital, enemigos que te buscan con A*.
-   Falta una plantilla con menú, opciones y guardado.
-7. **Exportar a web y móvil** ❌: hoy sólo Windows, Linux y macOS de escritorio.
-8. **Editor visual** ❌: no hay editor de escenas propio; se usan Tiled y Aseprite.
-9. **Backend raylib igualado** 🟡: en Linux y macOS (raylib) no se aplica el orden por
-   capa, el modo de mezcla "pantalla" es aproximado, los lienzos no se anidan y no hay
-   kerning. Además no se ha ejecutado con raylib real, sólo compilado.
-10. **Vídeo** ❌: reproducir vídeos (escenas cinemáticas).
+1. **Depuración en el juego** ✅: módulo `debug` (formas de colisión, caminos de `nav`,
+   valores vigilados, consola con órdenes propias, grabar y repetir una partida: la
+   repetición sale idéntica).
+2. **Física con giros** ✅: `rotates: true`, momento de inercia según la forma, puntos
+   de contacto, bisagras, cuerdas y muelles. Escena nueva del banco: 1 000 cuerpos que
+   giran y un puente de 40 bisagras a unos 250 FPS, sin reservas de memoria.
+3. **Interfaz de juego** ✅: módulo `menu` (menús con foco animado, barras de vida y
+   rejilla de inventario, con teclado, mando y ratón).
+4. **Mapas de Tiled completos** ✅: capas comprimidas (zlib y gzip), mapas infinitos,
+   isométricos, escalonados y hexagonales, con `to_screen` y `to_cell`.
+5. **Plantillas** ✅: `lich new -t platformer` y `-t topdown`.
+6. **Entrada real** 🟡: el código está probado sin ventana y con grabaciones; falta que
+   una persona pulse teclas de verdad. `lich run tools/probar_entrada.lich` lo
+   comprueba en un minuto.
 
-Con 1 a 5 resueltos el motor cubriría por completo los juegos 2D de plataformas, vista
-cenital, puzles y acción; 7 a 10 son ampliaciones para otras plataformas y flujos de
-trabajo.
+## 4. Lo que queda (ampliaciones)
+
+1. **Exportar a web y móvil** ❌: hoy sólo Windows, Linux y macOS de escritorio.
+2. **Editor visual** ❌: no hay editor de escenas propio; se usan Tiled y Aseprite.
+3. **Backend raylib igualado** 🟡: en Linux y macOS (raylib) no se aplica el orden por
+   capa, el modo de mezcla "pantalla" es aproximado, los lienzos no se anidan, no hay
+   kerning ni grabación de partidas. Además no se ha ejecutado con raylib real, sólo
+   compilado.
+4. **Vídeo** ❌: reproducir vídeos (escenas cinemáticas).
+5. **Física avanzada** 🟡: los cuerpos unidos siguen chocando entre sí (se evita con
+   capas) y no hay articulaciones con límites de ángulo ni motores.
+6. **Plantilla completa** 🟡: una plantilla con menú, opciones y guardado.

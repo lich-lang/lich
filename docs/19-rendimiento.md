@@ -70,14 +70,15 @@ usó el proceso (incluye lo que reserva el controlador de vídeo).
 <!-- juego:inicio -->
 | Escena | FPS | Tiempo medio | Peor (p99) | Memoria (pico) | Reservas/fotograma |
 |---|---|---|---|---|---|
-| a) 10 000 sprites en movimiento | **2041** | 0.49 ms | 1.01 ms | 74 MB | 0.0 |
-| b) 50 000 rectángulos | **1007** | 0.99 ms | 1.29 ms | 77 MB | 0.0 |
-| c) 5 000 textos | **1110** | 0.90 ms | 1.24 ms | 88 MB | 0.0 |
-| d) 20 000 partículas | **511** | 1.96 ms | 2.34 ms | 148 MB | 0.0 |
-| e) 5 000 cuerpos colisionando | **297** | 3.36 ms | 3.89 ms | 56 MB | 0.0 |
-| f) mapa 500x500 con cámara móvil | **2934** | 0.34 ms | 1.01 ms | 54 MB | 0.0 |
-| g) mundo: 2 000 cuerpos con gravedad, rampas y plataformas | **149** | 6.72 ms | 9.37 ms | 170 MB | 0.0 |
-| h) 5 000 personajes animados (12 fotogramas, fundido) | **766** | 1.30 ms | 2.49 ms | 93 MB | 36.7 |
+| a) 10 000 sprites en movimiento | **1590** | 0.63 ms | 1.47 ms | 75 MB | 0.0 |
+| b) 50 000 rectángulos | **1084** | 0.92 ms | 1.29 ms | 77 MB | 0.0 |
+| c) 5 000 textos | **1225** | 0.82 ms | 1.05 ms | 88 MB | 0.0 |
+| d) 20 000 partículas | **553** | 1.81 ms | 2.31 ms | 144 MB | 0.0 |
+| e) 5 000 cuerpos colisionando | **312** | 3.20 ms | 3.69 ms | 56 MB | 0.0 |
+| f) mapa 500x500 con cámara móvil | **2926** | 0.34 ms | 0.46 ms | 54 MB | 0.0 |
+| g) mundo: 2 000 cuerpos con gravedad, rampas y plataformas | **148** | 6.76 ms | 9.56 ms | 170 MB | 0.0 |
+| h) 5 000 personajes animados (12 fotogramas, fundido) | **932** | 1.07 ms | 2.41 ms | 93 MB | 36.7 |
+| i) 1 000 cuerpos que giran y un puente de 40 bisagras | **265** | 3.77 ms | 5.31 ms | 91 MB | 0.0 |
 
 *Equipo: ARMv8 (64-bit) Family 8 Model 1 Revision 201, Qualcomm Technologies Inc · GPU: Qualcomm(R) Adreno(TM) X1-45 GPU · ventana 1280x720 sin vsync · release, ARM64 nativo · 300 fotogramas tras 30 de calentamiento, mediana de 3 vueltas.*
 <!-- juego:fin -->
@@ -94,6 +95,7 @@ usó el proceso (incluye lo que reserva el controlador de vídeo).
 | f) mapa 500x500 con cámara | 32 | 2 494 – 2 542 | 1 414 – 3 553 | 2 457 – 2 556 | 2 934 | ×77 – ×91 |
 | g) mundo: 2 000 cuerpos con gravedad | — | — | — | 157 – 160 | 138 – 152 \* | escena nueva |
 | h) 5 000 personajes animados | — | — | — | — | 515 → 729 – 766 | escena nueva (`anim` sin reservas) |
+| i) 1 000 cuerpos que giran y 40 bisagras | — | — | — | — | 254 – 270 | escena nueva (física con giros, sin reservas) |
 
 \* Las escenas de física dependen sólo de la CPU. En la medida final había otro
 programa usando mucha CPU en segundo plano; sin cambios en `physics` desde la Fase 6

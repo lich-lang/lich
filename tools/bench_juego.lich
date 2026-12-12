@@ -1,4 +1,4 @@
-// Banco de rendimiento de juegos 2D: ocho escenas reproducibles y sin intervención.
+// Banco de rendimiento de juegos 2D: nueve escenas reproducibles y sin intervención.
 //
 //   lich run tools/bench_juego.lich                       -> mide y muestra la tabla
 //   lich run tools/bench_juego.lich -- --docs             -> además la escribe en docs/19-rendimiento.md
@@ -20,6 +20,7 @@
 //   mapa        mapa de 500x500 casillas de 16 px (módulo tilemap) con cámara en movimiento
 //   mundo        2 000 cuerpos con gravedad, rampas y plataformas (physics.World)
 //   animaciones  5 000 personajes animados (módulo anim, 12 fotogramas con fundido)
+//   giros        1 000 cajas y bolas que giran, con un puente de 40 bisagras (physics.World)
 //
 // Medidas por escena: FPS medios, tiempo medio por fotograma, percentil 99 (el «peor»
 // fotograma típico: sólo el 1 % tarda más), memoria física máxima del proceso y
@@ -37,11 +38,12 @@ use fs
 use math
 use anim
 
-const ESCENAS = ["sprites", "rects", "textos", "particulas", "colisiones", "mapa", "mundo", "animaciones"]
+const ESCENAS = ["sprites", "rects", "textos", "particulas", "colisiones", "mapa", "mundo", "animaciones", "giros"]
 const DESCRIPCION = ["a) 10 000 sprites en movimiento", "b) 50 000 rectángulos", "c) 5 000 textos",
                      "d) 20 000 partículas", "e) 5 000 cuerpos colisionando", "f) mapa 500x500 con cámara móvil",
                      "g) mundo: 2 000 cuerpos con gravedad, rampas y plataformas",
-                     "h) 5 000 personajes animados (12 fotogramas, fundido)"]
+                     "h) 5 000 personajes animados (12 fotogramas, fundido)",
+                     "i) 1 000 cuerpos que giran y un puente de 40 bisagras"]
 const ANCHO = 1280
 const ALTO = 720
 const CALENTAR = 30
@@ -295,6 +297,46 @@ fn escena_animaciones()
         for i in 0..n => as_[i].draw(xs[i], ys[i])
         game.present()
 
+fn escena_giros()
+    var mundo = physics.World(gravity: 900, cell: 32)
+    mundo.add_box(0, ALTO - 20, ANCHO, 20, is_static: true)
+    mundo.add_box(-20, 0, 20, ALTO, is_static: true)
+    mundo.add_box(ANCHO, 0, 20, ALTO, is_static: true)
+    var prev: physics.Collider = nil
+    for i in 0..40
+        let t = mundo.add_box(240 + i as f64 * 20, 300, 20, 6, rotates: true)
+        if prev == nil
+            mundo.add_hinge(t, nil, 240, 303)
+        else
+            mundo.add_hinge(prev, t, 240 + i as f64 * 20, 303)
+        prev = t
+    mundo.add_hinge(prev, nil, 1040, 303)
+    var cuerpos: [physics.Collider] = []
+    for i in 0..1000
+        let x = rand.range(20, ANCHO - 40)
+        let y = rand.range(-2400, 250)
+        var c: physics.Collider = nil
+        if i % 2 == 0
+            c = mundo.add_box(x, y, 10, 10, rotates: true)
+            c.set_angle(rand.range(0, 90))
+        else
+            c = mundo.add_circle(x, y, 5, rotates: true)
+        cuerpos.push(c)
+    var pts = [0.0, 0, 0, 0, 0, 0, 0, 0]       // reutilizada: sin reservas al dibujar
+    while seguir()
+        mundo.step(PASO)
+        game.clear(game.DARK)
+        for c in cuerpos
+            if c.shape == physics.SHAPE_CIRCLE
+                game.circle(c.x, c.y, 5, game.YELLOW)
+            else
+                for k in 0..4
+                    pts[k * 2] = c.x + c.verts[k * 2]
+                    pts[k * 2 + 1] = c.y + c.verts[k * 2 + 1]
+                game.polygon(pts, game.GREEN)
+        for j in mundo.joints => game.circle(j.ax(), j.ay(), 2, game.ORANGE)
+        game.present()
+
 fn ejecutar_escena(nombre: str)
     rand.seed(20261211)
     tiempos.reserve(objetivo)
@@ -309,6 +351,7 @@ fn ejecutar_escena(nombre: str)
         "mapa" => escena_mapa()
         "mundo" => escena_mundo()
         "animaciones" => escena_animaciones()
+        "giros" => escena_giros()
         else =>
             eprint("escena desconocida: $nombre (válidas: $(ESCENAS.join(", ")))")
             os.exit(2)

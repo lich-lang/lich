@@ -168,6 +168,7 @@ double lich_cv_time_scale(void) { return g_scale; }
 double lich_cv_real_dt(void) { return t_dt; }
 double lich_cv_game_time(void) { return g_time; }
 
+static void rec_frame(void);
 bool lich_cv_running(void) {
     if (!cv_open) return false;
     limiter_wait();
@@ -180,6 +181,7 @@ bool lich_cv_running(void) {
     pads_update();
     double t = now_s(); t_dt = t - t_last; t_last = t;
     if (t_dt > 0.25) t_dt = 0.25; if (t_dt <= 0) t_dt = 1e-6;
+    rec_frame();                       /* grabar o repetir la entrada (debug.record/replay) */
     g_dt = g_paused ? 0 : t_dt * g_scale; g_time += g_dt;
     fps_n++; if (t - fps_t >= 1.0) { fps_v = fps_n; fps_n = 0; fps_t = t; }
     if (max_frames >= 0 && frame_no >= max_frames) cv_closed = 1;
@@ -217,8 +219,10 @@ void lich_cv_present(void) {
     SwapBuffers(cv_dc);
 }
 
+void lich_cv_record_stop(void);
 void lich_cv_close(void) {
     if (!cv_open) return;
+    lich_cv_record_stop();
     batch_flush();
     lich_clock_hook = NULL;
     wglMakeCurrent(NULL, NULL); wglDeleteContext(cv_rc); ReleaseDC(cv_wnd, cv_dc); DestroyWindow(cv_wnd);
@@ -1625,6 +1629,63 @@ bool lich_cv_mouse_down(int64_t b) { return b >= 0 && b < 3 && m_down[b]; }
 bool lich_cv_mouse_pressed(int64_t b) { return b >= 0 && b < 3 && m_down[b] && !m_prev[b]; }
 bool lich_cv_mouse_released(int64_t b) { return b >= 0 && b < 3 && !m_down[b] && m_prev[b]; }
 double lich_cv_wheel(void) { return m_wheel; }
+
+/* ---- grabar y repetir la entrada ---------------------------------------------
+ * Cada fotograma se guarda el estado completo de teclado, ratón, mandos, letras
+ * escritas y el dt real. Al repetir se sustituye la entrada real por la grabada
+ * (la ventana sigue respondiendo) y se usa el mismo dt: con la misma semilla de
+ * rand, el juego hace exactamente lo mismo. Formato: "LICHREC1", semilla (8 bytes)
+ * y un rec_t por fotograma. */
+typedef struct {
+    unsigned char keys[256], mouse[3], npads, nch, pad_ok[4];
+    double mx, my, wheel, mdx, mdy, dt;
+    xi_state pads[4];
+    int ch[64];
+} rec_t;
+static FILE* rec_out; static FILE* rec_in; static int64_t rec_frames;
+bool lich_cv_record_start(lich_str path, int64_t seed) {
+    if (rec_out) fclose(rec_out);
+    if (rec_in) { fclose(rec_in); rec_in = NULL; }
+    rec_out = _wfopen(widen(path), L"wb"); rec_frames = 0;
+    if (!rec_out) return false;
+    fwrite("LICHREC1", 1, 8, rec_out); fwrite(&seed, 8, 1, rec_out);
+    return true;
+}
+/* Devuelve la semilla grabada, o -1 si el archivo no existe o no es una grabación. */
+int64_t lich_cv_replay_start(lich_str path) {
+    if (rec_in) fclose(rec_in);
+    if (rec_out) { fclose(rec_out); rec_out = NULL; }
+    rec_in = _wfopen(widen(path), L"rb"); rec_frames = 0;
+    if (!rec_in) return -1;
+    char mag[8]; int64_t seed = -1;
+    if (fread(mag, 1, 8, rec_in) != 8 || memcmp(mag, "LICHREC1", 8) != 0 || fread(&seed, 8, 1, rec_in) != 1) { fclose(rec_in); rec_in = NULL; return -1; }
+    return seed;
+}
+void lich_cv_record_stop(void) {
+    if (rec_out) { fclose(rec_out); rec_out = NULL; }
+    if (rec_in) { fclose(rec_in); rec_in = NULL; }
+}
+bool lich_cv_recording(void) { return rec_out != NULL; }
+bool lich_cv_replaying(void) { return rec_in != NULL; }
+int64_t lich_cv_record_frames(void) { return rec_frames; }
+static void rec_frame(void) {
+    if (rec_out) {
+        rec_t r; memset(&r, 0, sizeof r);
+        memcpy(r.keys, k_down, 256); memcpy(r.mouse, m_down, 3);
+        r.mx = m_x; r.my = m_y; r.wheel = m_wheel; r.mdx = m_dx; r.mdy = m_dy; r.dt = t_dt;
+        for (int i = 0; i < 4; i++) { r.pads[i] = pads[i]; r.pad_ok[i] = (unsigned char)pad_ok[i]; }
+        r.nch = (unsigned char)(nchars < 64 ? nchars : 64); memcpy(r.ch, chars, sizeof(int) * r.nch);
+        fwrite(&r, sizeof r, 1, rec_out); rec_frames++;
+    } else if (rec_in) {
+        rec_t r;
+        if (fread(&r, sizeof r, 1, rec_in) != 1) { fclose(rec_in); rec_in = NULL; return; }   /* fin: vuelve la entrada real */
+        memcpy(k_down, r.keys, 256); memcpy(m_down, r.mouse, 3);
+        m_x = r.mx; m_y = r.my; m_wheel = r.wheel; m_dx = r.mdx; m_dy = r.mdy; t_dt = r.dt;
+        for (int i = 0; i < 4; i++) { pads[i] = r.pads[i]; pad_ok[i] = r.pad_ok[i]; }
+        nchars = r.nch; memcpy(chars, r.ch, sizeof(int) * r.nch);
+        rec_frames++;
+    }
+}
 int64_t lich_cv_char_count(void) { return nchars; }
 int64_t lich_cv_char_at(int64_t i) { return i >= 0 && i < nchars ? chars[i] : 0; }
 double lich_cv_dt(void) { return g_dt; }
@@ -1768,3 +1829,37 @@ void lich_g3_draw(int64_t id, double x, double y, double z, double rx, double ry
 #else /* Linux, macOS, Android, Web: mismo API sobre raylib */
 #include "lich_canvas_raylib.c"
 #endif
+
+/* ---- descompresión zlib / gzip (capas comprimidas de Tiled) ------------------
+ * Usa el mismo inflate que el lector de PNG. Devuelve "" si los datos no son
+ * válidos. Detecta gzip (1f 8b) y zlib (cabecera de 2 bytes). */
+#ifndef LICH_PNG_H
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#include "lich_png.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+#endif
+lich_str lich_inflate(lich_str s) {
+    const uint8_t* p = (const uint8_t*)s.ptr; size_t n = (size_t)s.len;
+    if (n < 2) return LICH_S("");
+    if (p[0] == 0x1f && p[1] == 0x8b) {                 /* gzip: saltar la cabecera */
+        if (n < 18 || p[2] != 8) return LICH_S("");
+        uint8_t fl = p[3]; size_t h = 10;
+        if (fl & 4) { if (h + 2 > n) return LICH_S(""); h += 2 + (size_t)(p[h] | p[h + 1] << 8); }
+        if (fl & 8) { while (h < n && p[h]) h++; h++; }
+        if (fl & 16) { while (h < n && p[h]) h++; h++; }
+        if (fl & 2) h += 2;
+        if (h >= n) return LICH_S("");
+        p += h - 2; n -= h - 2;                          /* png_inflate salta 2 bytes */
+    } else if ((p[0] & 15) != 8 || ((p[0] << 8) | p[1]) % 31 != 0) {
+        return LICH_S("");                               /* no es zlib */
+    }
+    uint8_t* out = NULL; long len = png_inflate(p, n, &out);
+    if (len < 0) { free(out); return LICH_S(""); }
+    char* d = (char*)lich_temp_alloc(len + 1); memcpy(d, out, (size_t)len); d[len] = 0; free(out);
+    return (lich_str){ d, len, 1 };
+}

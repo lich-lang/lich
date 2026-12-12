@@ -33,6 +33,8 @@ static int key_rl(int64_t k) {
         case 17: return KEY_LEFT_CONTROL; case 18: return KEY_LEFT_ALT; case 27: return KEY_ESCAPE;
         case 33: return KEY_PAGE_UP; case 34: return KEY_PAGE_DOWN; case 35: return KEY_END; case 36: return KEY_HOME;
         case 37: return KEY_LEFT; case 38: return KEY_UP; case 39: return KEY_RIGHT; case 40: return KEY_DOWN; case 46: return KEY_DELETE;
+        case 192: return 96;   /* ` (KEY_GRAVE de raylib) */
+        case 220: return 92;   /* \ / º (KEY_BACKSLASH de raylib) */
     }
     if (k >= 112 && k <= 123) return KEY_F1 + (int)(k - 112);
     return 0;
@@ -507,6 +509,13 @@ void lich_cv_region_end(void) {
 static int mlock_;
 void lich_cv_mouse_lock(bool on) { if (on == mlock_) return; mlock_ = on; if (on) DisableCursor(); else EnableCursor(); }
 bool lich_cv_mouse_locked(void) { return mlock_; }
+/* grabar y repetir la entrada: sólo en Windows por ahora (debug.record/replay devuelven false) */
+bool lich_cv_record_start(lich_str path, int64_t seed) { (void)path; (void)seed; return false; }
+int64_t lich_cv_replay_start(lich_str path) { (void)path; return -1; }
+void lich_cv_record_stop(void) {}
+bool lich_cv_recording(void) { return false; }
+bool lich_cv_replaying(void) { return false; }
+int64_t lich_cv_record_frames(void) { return 0; }
 double lich_cv_mouse_dx(void) { return mlock_ ? GetMouseDelta().x : 0; }
 double lich_cv_mouse_dy(void) { return mlock_ ? GetMouseDelta().y : 0; }
 

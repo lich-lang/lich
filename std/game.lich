@@ -267,6 +267,10 @@ const KEY_F4 = 115
 const KEY_F5 = 116
 const KEY_F11 = 122
 const KEY_F12 = 123
+## Tecla a la izquierda del 1: ` en teclados de EE. UU.
+const KEY_GRAVE = 192
+## Tecla a la izquierda del 1 en teclados españoles (º) y \ en los de EE. UU.
+const KEY_OEM_5 = 220
 const MOUSE_LEFT = 0
 const MOUSE_RIGHT = 1
 const MOUSE_MIDDLE = 2

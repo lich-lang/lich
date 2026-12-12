@@ -34,6 +34,7 @@ ejercicios con soluciones. Se genera con `lich run tools/build_docs.lich` en
 
 ## Librerías y frameworks
 * [Librería estándar](12-libreria-estandar.md)
+* [Guía del motor 2D](46-guia-motor-2d.md) — qué módulo usar para cada cosa, con un juego completo y galería
 * [Juegos (`game`)](13-framework-juegos.md)
 * [Apps y escenas (`app`, `scene`)](34-apps-y-escenas.md)
 * [Escritorio (`ui`)](14-framework-escritorio.md)

@@ -39,7 +39,7 @@ lo que está en marcha y sus limitaciones conocidas. Leyenda:
 | Compilador de referencia (`compiler/lichc`) | Python 3.10+ | ~8 600 líneas | ✅ |
 | Compilador en Lich (`compiler/lich`) | Lich | ~500 líneas (lexer) | 🔧 lexer ✅, parser y codegen ❌ |
 | Runtime (`runtime/`) | C11 | ~5 100 líneas | ✅ |
-| Librería estándar (`std/`) | Lich (+ C) | 54 módulos, ~11 300 líneas | ✅ |
+| Librería estándar (`std/`) | Lich (+ C) | 56 módulos, ~12 900 líneas | ✅ |
 | Herramientas (`tools/`) | Lich | 11 herramientas | ✅ |
 | Extensión VS Code | JavaScript sin dependencias | ~850 líneas | ✅ |
 | Gramática tree-sitter | JS + C + `.scm` | 8 consultas, 10 pruebas | ✅ |
@@ -254,7 +254,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 
 ---
 
-## 13. Librería estándar (54 módulos)
+## 13. Librería estándar (56 módulos)
 
 | Área | Módulos | Lo que incluye |
 |---|---|---|
@@ -264,7 +264,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 | Terminal | `term` `cli` | colores, menús, barras de progreso; argumentos |
 | Datos | `json` `csv` `data` `stats` `store` `sql` | JSON; CSV; tablas tipo DataFrame; estadística; clave-valor en archivo; **SQLite, PostgreSQL, MySQL** |
 | Imágenes | `image` | PNG (leer y escribir), ICO, recortar, escalar, mezclar |
-| Juegos 2D | `game` `scene` `sprite` `tilemap` `physics` `particles` `tween` `profile` `pool` `light` `camera` `anim` `seq` `nav` `audio` `input` `save` `res` `loc` | ventana, dibujo, texto Unicode, entrada, mandos, sonido, cámara; escenas y entidades; animaciones; mapas; física; partículas; suavizados; perfilador por zonas; pools de casillas; luces y sombras 2D; cámara completa y parallax; animaciones fluidas; secuencias; mundo físico; Tiled; A*; audio con grupos y streaming; controles por acciones; partidas; recursos; idiomas |
+| Juegos 2D | `game` `scene` `sprite` `tilemap` `physics` `particles` `tween` `profile` `pool` `light` `camera` `anim` `seq` `nav` `audio` `input` `save` `res` `loc` `debug` `menu` | ventana, dibujo, texto Unicode, entrada, mandos, sonido, cámara; escenas y entidades; animaciones; mapas; física; partículas; suavizados; perfilador por zonas; pools de casillas; luces y sombras 2D; cámara completa y parallax; animaciones fluidas; secuencias; mundo físico; Tiled; A*; audio con grupos y streaming; controles por acciones; partidas; recursos; idiomas; depuración con consola y grabación; menús y HUD |
 | Interfaces | `ui` `app` | interfaz inmediata (botones, campos, listas, pestañas, desplazamiento); apps con pantallas, secciones, diálogos y ajustes |
 | 3D | `gfx` | OpenGL: modelos OBJ, formas, luces, niebla, cámaras |
 | GPU moderna | `vulkan` `spirv` | Vulkan 2D: rectángulos, texto, formas suavizadas, shaders propios |

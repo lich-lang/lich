@@ -1,0 +1,430 @@
+## menu — menús de juego y HUD que se manejan con teclado, mando o ratón.
+##
+##     use game
+##     use menu
+##
+##     var m = menu.Menu(title: "Pausa")
+##     m.button("seguir", "Seguir")
+##     m.slider("musica", "Música", 0.8)
+##     m.toggle("pantalla", "Pantalla completa", false)
+##     m.choice("idioma", "Idioma", ["Español", "English"], 0)
+##     m.button("salir", "Salir")
+##     // en el bucle:
+##     m.update(game.dt())
+##     if m.clicked("seguir") => pausado = false
+##     m.draw()
+##
+## Flechas / WASD / cruceta / stick izquierdo mueven el foco y cambian valores; Intro,
+## Espacio o el botón A activan; Esc o el botón B piden volver (`m.back()`). El ratón
+## también sirve: pasar por encima enfoca, clic activa y arrastrar mueve un deslizador.
+## Como las lambdas aún no capturan variables, cada elemento tiene un nombre y se
+## consulta con `clicked`, `value`, `checked` o `selected`.
+use game
+
+const BUTTON = 0
+const SLIDER = 1
+const TOGGLE = 2
+const CHOICE = 3
+const LABEL = 4
+
+## Colores y medidas de un menú.
+struct Theme
+    panel: u32 = 0x12101CE8
+    border: u32 = 0x7A5CFFFF
+    text: u32 = 0xE8E6F0FF
+    dim: u32 = 0x8A87A0FF
+    focus: u32 = 0x7A5CFF55
+    accent: u32 = 0xB49CFFFF
+    size: f64 = 20
+    row: f64 = 40
+    width: f64 = 420
+    padding: f64 = 20
+    radius: f64 = 10
+
+## Un elemento del menú.
+class Item
+    kind: i64
+    id: str
+    label: str
+    value: f64 = 0
+    min: f64 = 0
+    max: f64 = 1
+    step: f64 = 0.1
+    on: bool = false
+    options: [str]
+    index: i64 = 0
+    enabled: bool = true
+
+class Menu
+    title: str = ""
+    items: [Item]
+    theme: Theme = Theme()
+    ## Centro del menú; si es < 0, el centro de la pantalla.
+    x: f64 = -1
+    y: f64 = -1
+    focus: i64 = 0
+    _clic: str = ""
+    _cambio: str = ""
+    _volver: bool = false
+    _rep_t: f64 = 0
+    _rep_dir: i64 = 0
+    _stick_y: i64 = 0
+    _stick_x: i64 = 0
+    _foco_y: f64 = -1          // posición animada del resaltado
+    _arrastre: i64 = -1
+    _raton_x: f64 = -1
+    _raton_y: f64 = -1
+
+    fn _add(self, it: Item) -> Item
+        for i in 0..self.items.len
+            if self.items[i].id == it.id and it.id != ""
+                self.items[i] = it
+                return it
+        self.items.push(it)
+        if not self._usable(self.focus) => self.focus = self._siguiente(self.focus, 1)
+        return it
+
+    ## Botón: `clicked(id)` es true el fotograma en que se activa.
+    fn button(self, id: str, label: str) -> Item => self._add(Item(BUTTON, id, label))
+    ## Deslizador entre min y max; ← → lo mueven en pasos de `step`.
+    fn slider(self, id: str, label: str, value: f64, min: f64 = 0, max: f64 = 1, step: f64 = 0.1) -> Item
+        return self._add(Item(SLIDER, id, label, value: clamp(value, min, max), min: min, max: max, step: step))
+    ## Interruptor sí / no.
+    fn toggle(self, id: str, label: str, on: bool) -> Item => self._add(Item(TOGGLE, id, label, on: on))
+    ## Una opción entre varias; ← → cambian.
+    fn choice(self, id: str, label: str, options: [str], index: i64 = 0) -> Item
+        requires options.len > 0, "menu.choice: hace falta al menos una opción"
+        return self._add(Item(CHOICE, id, label, options: options, index: clamp(index, 0, options.len - 1)))
+    ## Texto que no se puede enfocar (títulos de sección, avisos).
+    fn label(self, text: str) -> Item => self._add(Item(LABEL, "", text))
+
+    fn _find(self, id: str) -> i64
+        for i in 0..self.items.len
+            if self.items[i].id == id => return i
+        return -1
+    fn item(self, id: str) -> Item
+        let i = self._find(id)
+        if i < 0 => panic("menu: no hay ningún elemento llamado '$id'")
+        return self.items[i]
+
+    ## ¿Se activó este botón (o cualquier elemento) en este fotograma?
+    fn clicked(self, id: str) -> bool => self._clic == id
+    ## ¿Cambió este elemento (deslizador, interruptor u opción) en este fotograma?
+    fn changed(self, id: str) -> bool => self._cambio == id
+    ## Valor de un deslizador.
+    fn value(self, id: str) -> f64 => self.item(id).value
+    ## Estado de un interruptor.
+    fn checked(self, id: str) -> bool => self.item(id).on
+    ## Posición elegida de una lista de opciones.
+    fn selected(self, id: str) -> i64 => self.item(id).index
+    ## Texto elegido de una lista de opciones.
+    fn selected_text(self, id: str) -> str
+        let it = self.item(id)
+        return it.options[it.index]
+    ## Se pulsó Esc o el botón B (volver / cerrar).
+    fn back(self) -> bool => self._volver
+    ## Activa o desactiva un elemento (los desactivados se ven atenuados y no se enfocan).
+    fn enable(self, id: str, on: bool)
+        self.item(id).enabled = on
+        if not self._usable(self.focus) => self.focus = self._siguiente(self.focus, 1)
+    ## Id del elemento enfocado.
+    fn focused(self) -> str => self.items[self.focus].id if self.focus >= 0 and self.focus < self.items.len else ""
+
+    fn _usable(self, i: i64) -> bool
+        return i >= 0 and i < self.items.len and self.items[i].kind != LABEL and self.items[i].enabled
+    fn _siguiente(self, desde: i64, dir: i64) -> i64
+        let n = self.items.len
+        if n == 0 => return 0
+        var i = desde
+        for k in 0..n
+            i = (i + dir + n) % n
+            if self._usable(i) => return i
+        return desde
+
+    # medidas
+    fn _cx(self) -> f64 => self.x if self.x >= 0 else game.width() as f64 / 2
+    fn _alto(self) -> f64
+        let t = self.theme
+        return t.padding * 2 + self.items.len as f64 * t.row + (t.size * 1.6 + 8 if self.title != "" else 0.0)
+    fn _top(self) -> f64 => (self.y if self.y >= 0 else game.height() as f64 / 2) - self._alto() / 2
+    fn _fila_y(self, i: i64) -> f64
+        let t = self.theme
+        return self._top() + t.padding + (t.size * 1.6 + 8 if self.title != "" else 0.0) + i as f64 * t.row
+
+    ## Lee la entrada: llámalo una vez por fotograma (aunque el menú no se dibuje, no).
+    fn update(self, dt: f64)
+        self._clic = ""
+        self._cambio = ""
+        self._volver = game.key_pressed(game.KEY_ESCAPE) or game.pad_pressed(0, game.PAD_B)
+        // vertical: teclas con repetición y stick con flanco
+        let arriba = game.key_down(game.KEY_UP) or game.key_down(game.KEY_W) or game.pad_down(0, game.PAD_UP)
+        let abajo = game.key_down(game.KEY_DOWN) or game.key_down(game.KEY_S) or game.pad_down(0, game.PAD_DOWN)
+        let izq = game.key_down(game.KEY_LEFT) or game.key_down(game.KEY_A) or game.pad_down(0, game.PAD_LEFT)
+        let der = game.key_down(game.KEY_RIGHT) or game.key_down(game.KEY_D) or game.pad_down(0, game.PAD_RIGHT)
+        let sy = game.pad_axis(0, 1) as f64
+        let sx = game.pad_axis(0, 0) as f64
+        var dir_v = (1 if abajo else 0) - (1 if arriba else 0)
+        var dir_h = (1 if der else 0) - (1 if izq else 0)
+        let st_y = 1 if sy > 0.5 else (-1 if sy < -0.5 else 0)
+        let st_x = 1 if sx > 0.5 else (-1 if sx < -0.5 else 0)
+        if dir_v == 0 => dir_v = st_y
+        if dir_h == 0 => dir_h = st_x
+        let codigo = dir_v * 3 + dir_h            // dirección combinada para la repetición
+        var paso = false
+        if codigo != 0 and codigo != self._rep_dir
+            paso = true
+            self._rep_t = 0.4
+        elif codigo != 0
+            self._rep_t -= dt
+            if self._rep_t <= 0
+                paso = true
+                self._rep_t = 0.08
+        self._rep_dir = codigo
+        if paso and dir_v != 0 => self.focus = self._siguiente(self.focus, dir_v)
+        if paso and dir_h != 0 and self._usable(self.focus) => self._ajustar(self.focus, dir_h)
+        if (game.key_pressed(game.KEY_ENTER) or game.key_pressed(game.KEY_SPACE) or game.pad_pressed(0, game.PAD_A)) and self._usable(self.focus)
+            self._activar(self.focus)
+        self._raton(dt)
+
+    fn _ajustar(self, i: i64, dir: i64)
+        var it = self.items[i]
+        if it.kind == SLIDER
+            it.value = clamp(it.value + dir as f64 * it.step, it.min, it.max)
+            self._cambio = it.id
+        elif it.kind == CHOICE
+            it.index = (it.index + dir + it.options.len) % it.options.len
+            self._cambio = it.id
+        elif it.kind == TOGGLE
+            it.on = dir > 0
+            self._cambio = it.id
+
+    fn _activar(self, i: i64)
+        var it = self.items[i]
+        if it.kind == TOGGLE
+            it.on = not it.on
+            self._cambio = it.id
+        elif it.kind == CHOICE
+            it.index = (it.index + 1) % it.options.len
+            self._cambio = it.id
+        self._clic = it.id
+
+    fn _raton(self, dt: f64)
+        let mx = game.mouse_x() as f64
+        let my = game.mouse_y() as f64
+        let movido = mx != self._raton_x or my != self._raton_y
+        self._raton_x = mx
+        self._raton_y = my
+        let t = self.theme
+        let x0 = self._cx() - t.width / 2
+        if not game.mouse_down(game.MOUSE_LEFT) => self._arrastre = -1
+        if self._arrastre >= 0
+            self._deslizar(self._arrastre, mx)
+            return
+        if mx < x0 or mx > x0 + t.width => return
+        for i in 0..self.items.len
+            let y = self._fila_y(i)
+            if my >= y and my < y + t.row and self._usable(i)
+                if movido => self.focus = i
+                if game.mouse_pressed(game.MOUSE_LEFT)
+                    self.focus = i
+                    if self.items[i].kind == SLIDER
+                        self._arrastre = i
+                        self._deslizar(i, mx)
+                    else
+                        self._activar(i)
+                return
+
+    fn _deslizar(self, i: i64, mx: f64)
+        let t = self.theme
+        let bx = self._cx() + t.width / 2 - t.padding - 160
+        var it = self.items[i]
+        var v = it.min + clamp((mx - bx) / 160, 0.0, 1.0) * (it.max - it.min)
+        if it.step > 0 => v = (v / it.step).round() * it.step
+        v = clamp(v, it.min, it.max)
+        if v != it.value
+            it.value = v
+            self._cambio = it.id
+
+    ## Dibuja el menú (en coordenadas de pantalla).
+    fn draw(self)
+        let t = self.theme
+        let cx = self._cx()
+        let x0 = cx - t.width / 2
+        let y0 = self._top()
+        game.round_rect(x0, y0, t.width, self._alto(), t.radius, t.panel)
+        if self.title != ""
+            let tw = game.text_width(self.title, t.size * 1.3)
+            game.text(self.title, cx - tw / 2, y0 + t.padding, t.size * 1.3, t.text)
+            game.rect(cx - tw / 2, y0 + t.padding + t.size * 1.45, tw, 2, t.border)
+        // resaltado que se desliza hasta el elemento enfocado
+        if self._usable(self.focus)
+            let objetivo = self._fila_y(self.focus)
+            if self._foco_y < 0 => self._foco_y = objetivo
+            self._foco_y += (objetivo - self._foco_y) * min(1.0, game.real_dt() * 18)
+            game.round_rect(x0 + 8, self._foco_y + 2, t.width - 16, t.row - 4, t.radius * 0.6, t.focus)
+        for i in 0..self.items.len
+            self._fila(i, x0, self._fila_y(i))
+
+    fn _fila(self, i: i64, x0: f64, y: f64)
+        let t = self.theme
+        let it = self.items[i]
+        let ty = y + (t.row - t.size) / 2
+        let color = t.text if it.enabled else t.dim
+        let derecha = x0 + t.width - t.padding
+        if it.kind == LABEL
+            game.text(it.label, x0 + t.padding, ty, t.size * 0.85, t.dim)
+            return
+        if it.kind == BUTTON
+            let tw = game.text_width(it.label, t.size)
+            game.text(it.label, x0 + t.width / 2 - tw / 2, ty, t.size, color)
+            return
+        game.text(it.label, x0 + t.padding, ty, t.size, color)
+        if it.kind == SLIDER
+            let bx = derecha - 160
+            let by = y + t.row / 2 - 3
+            let k = (it.value - it.min) / max(it.max - it.min, 0.000001)
+            game.round_rect(bx, by, 160, 6, 3, 0xFFFFFF22)
+            game.round_rect(bx, by, 160 * k, 6, 3, t.accent)
+            game.circle(bx + 160 * k, by + 3, 8, color)
+        elif it.kind == TOGGLE
+            let bx = derecha - 44
+            let by = y + t.row / 2 - 11
+            game.round_rect(bx, by, 44, 22, 11, t.accent if it.on else 0xFFFFFF22)
+            game.circle(bx + (33 if it.on else 11), by + 11, 8, color)
+        elif it.kind == CHOICE
+            let txt = "‹ " + it.options[it.index] + " ›"
+            let tw = game.text_width(txt, t.size)
+            game.text(txt, derecha - tw, ty, t.size, color)
+
+## Barra de vida, energía o progreso. `ghost` (opcional, 0..max) dibuja detrás una
+## franja clara con el valor anterior, para que se vea cuánto se acaba de perder.
+fn bar(x: f64, y: f64, w: f64, h: f64, value: f64, max_value: f64, color: u32, back: u32 = 0x00000099,
+       ghost: f64 = -1)
+    let k = clamp(value / max(max_value, 0.000001), 0.0, 1.0)
+    let r = min(h / 2, 6.0)
+    game.round_rect(x, y, w, h, r, back)
+    if ghost >= 0
+        let g = clamp(ghost / max(max_value, 0.000001), 0.0, 1.0)
+        if g > k => game.round_rect(x, y, w * g, h, r, 0xFFFFFF88)
+    if k > 0 => game.round_rect(x, y, w * k, h, r, color)
+
+## Valor que baja poco a poco hasta otro (para el `ghost` de `bar`).
+## Uso: rastro = menu.follow(rastro, vida, 40, dt)
+fn follow(current: f64, target: f64, speed: f64, dt: f64) -> f64
+    if current < target => return target
+    return max(target, current - speed * dt)
+
+## Rejilla con foco (inventarios, selección de nivel o de personaje).
+class Grid
+    cols: i64
+    rows: i64
+    cell: f64
+    gap: f64 = 6
+    x: f64 = 0
+    y: f64 = 0
+    focus: i64 = 0
+    theme: Theme = Theme()
+    _clic: bool = false
+    _rep_t: f64 = 0
+    _rep_dir: i64 = 0
+
+    init(cols: i64, rows: i64, cell: f64)
+        requires cols > 0 and rows > 0, "menu.Grid: hacen falta columnas y filas > 0"
+        self.cols = cols
+        self.rows = rows
+        self.cell = cell
+
+    ## Número de casilla de la columna cx y la fila cy.
+    fn index(self, cx: i64, cy: i64) -> i64 => cy * self.cols + cx
+    ## Esquina superior izquierda de la casilla i (para dibujar su contenido).
+    fn cell_x(self, i: i64) -> f64 => self.x + (i % self.cols) as f64 * (self.cell + self.gap)
+    fn cell_y(self, i: i64) -> f64 => self.y + (i / self.cols) as f64 * (self.cell + self.gap)
+    ## Se activó la casilla enfocada en este fotograma.
+    fn clicked(self) -> bool => self._clic
+    fn width(self) -> f64 => self.cols as f64 * (self.cell + self.gap) - self.gap
+    fn height(self) -> f64 => self.rows as f64 * (self.cell + self.gap) - self.gap
+
+    fn update(self, dt: f64)
+        self._clic = false
+        let dx = (1 if game.key_down(game.KEY_RIGHT) or game.key_down(game.KEY_D) or game.pad_down(0, game.PAD_RIGHT) else 0) -
+                 (1 if game.key_down(game.KEY_LEFT) or game.key_down(game.KEY_A) or game.pad_down(0, game.PAD_LEFT) else 0)
+        let dy = (1 if game.key_down(game.KEY_DOWN) or game.key_down(game.KEY_S) or game.pad_down(0, game.PAD_DOWN) else 0) -
+                 (1 if game.key_down(game.KEY_UP) or game.key_down(game.KEY_W) or game.pad_down(0, game.PAD_UP) else 0)
+        let codigo = dy * 3 + dx
+        var paso = false
+        if codigo != 0 and codigo != self._rep_dir
+            paso = true
+            self._rep_t = 0.35
+        elif codigo != 0
+            self._rep_t -= dt
+            if self._rep_t <= 0
+                paso = true
+                self._rep_t = 0.09
+        self._rep_dir = codigo
+        if paso => self.move(dx, dy)
+        if game.key_pressed(game.KEY_ENTER) or game.key_pressed(game.KEY_SPACE) or game.pad_pressed(0, game.PAD_A)
+            self._clic = true
+        // ratón
+        let mx = game.mouse_x() as f64
+        let my = game.mouse_y() as f64
+        let cx = ((mx - self.x) / (self.cell + self.gap)).floor() as i64
+        let cy = ((my - self.y) / (self.cell + self.gap)).floor() as i64
+        if mx >= self.x and my >= self.y and cx < self.cols and cy < self.rows
+            if game.mouse_pressed(game.MOUSE_LEFT)
+                self.focus = self.index(cx, cy)
+                self._clic = true
+
+    ## Mueve el foco (da la vuelta por los bordes de cada fila y columna).
+    fn move(self, dx: i64, dy: i64)
+        var cx = self.focus % self.cols
+        var cy = self.focus / self.cols
+        cx = (cx + dx + self.cols) % self.cols
+        cy = (cy + dy + self.rows) % self.rows
+        self.focus = self.index(cx, cy)
+
+    ## Dibuja las casillas y el marco del foco (el contenido lo dibujas tú con cell_x/cell_y).
+    fn draw(self)
+        let t = self.theme
+        for i in 0..(self.cols * self.rows)
+            game.round_rect(self.cell_x(i), self.cell_y(i), self.cell, self.cell, 6, t.panel)
+        let fx = self.cell_x(self.focus)
+        let fy = self.cell_y(self.focus)
+        game.rect_lines(fx - 2, fy - 2, self.cell + 4, self.cell + 4, 2, t.accent)
+
+test "menú: foco, valores y consultas sin ventana"
+    var m = Menu(title: "Opciones")
+    m.label("Sonido")
+    m.slider("musica", "Música", 0.8)
+    m.toggle("pantalla", "Pantalla completa", false)
+    m.choice("idioma", "Idioma", ["Español", "English"], 0)
+    m.button("salir", "Salir")
+    assert_eq(m.focus, 1)                    // la etiqueta no se enfoca
+    m._ajustar(1, 1)
+    assert_eq(m.value("musica"), 0.9)
+    assert(m.changed("musica"))
+    m._ajustar(1, 1)
+    m._ajustar(1, 1)
+    assert_eq(m.value("musica"), 1.0)        // no pasa del máximo
+    m._activar(2)
+    assert(m.checked("pantalla"))
+    m._ajustar(3, -1)
+    assert_eq(m.selected_text("idioma"), "English")
+    m._activar(4)
+    assert(m.clicked("salir"))
+    m.enable("salir", false)
+    assert_eq(m._siguiente(3, 1), 1)          // salta la etiqueta y el desactivado
+
+test "rejilla: foco con vuelta por los bordes"
+    var g = Grid(4, 3, 32)
+    g.move(-1, 0)
+    assert_eq(g.focus, 3)
+    g.move(0, -1)
+    assert_eq(g.focus, 11)
+    assert_eq(g.cell_x(5), 38.0)
+
+test "barra que baja poco a poco"
+    var r = 100.0
+    r = follow(r, 60, 40, 0.5)
+    assert_eq(r, 80.0)
+    r = follow(r, 90, 40, 0.5)
+    assert_eq(r, 90.0)

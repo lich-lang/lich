@@ -1,0 +1,333 @@
+## debug — herramientas de depuración dentro del juego.
+##
+##     use game
+##     use physics
+##     use debug
+##
+##     debug.key(game.KEY_F1)                       // F1 muestra u oculta lo de debug
+##     debug.console(game.KEY_F2)                   // F2 abre la consola
+##     debug.command("vida", "vida N: cambia la vida", cmd_vida)
+##     // en el bucle, dentro de la cámara:
+##     debug.draw_world(mundo)                      // formas de colisión
+##     debug.draw_path(camino, 16)                  // camino de nav.find
+##     // fuera de la cámara, al final del fotograma:
+##     debug.watch("velocidad", "{jugador.vx:.0}")
+##     debug.draw()                                 // panel, valores vigilados y consola
+##
+## Grabar y repetir una partida (Windows): `debug.record("partida.rec")` guarda en cada
+## fotograma el teclado, el ratón, los mandos, las letras escritas y el dt; con
+## `debug.replay("partida.rec")` el juego recibe exactamente esa entrada. La grabación
+## guarda también una semilla de `rand` y la vuelve a poner al repetir: llama a
+## `record`/`replay` antes de crear el mundo con números al azar y usa `game.dt()` (no el
+## reloj real) para que la repetición sea idéntica.
+use game
+use physics
+use rand
+use time
+use profile
+
+extern fn lich_cv_record_start(path: str, seed: i64) -> bool
+extern fn lich_cv_replay_start(path: str) -> i64
+extern fn lich_cv_record_stop()
+extern fn lich_cv_recording() -> bool
+extern fn lich_cv_replaying() -> bool
+extern fn lich_cv_record_frames() -> i64
+
+## true mientras se ve lo de debug (la tecla de `key` lo cambia).
+var visible = true
+## Colores de `draw_world`.
+var COLOR_STATIC: u32 = 0x9AA0AAFF
+var COLOR_DYNAMIC: u32 = 0x4BE08AFF
+var COLOR_TRIGGER: u32 = 0xF5D04AFF
+
+var _tecla = -1
+var _tecla_consola = -1
+var _consola = false
+var _linea = ""
+var _salida: [str] = []
+var _historial: [str] = []
+var _hist_i = -1
+var _nombres: [str] = []
+var _ayudas: [str] = []
+var _fns: [fn([str]) -> str]
+var _vig_n: [str] = []
+var _vig_v: [str] = []
+var _panel = true
+var _de_serie = false
+
+## Tecla que muestra u oculta todo lo de debug (dibujos, panel y valores vigilados).
+fn key(k: i64) => _tecla = k
+
+## Tecla que abre y cierra la consola (por defecto F2). La tecla de la izquierda del 1
+## (º en teclados españoles, ` en los de EE. UU.) también la abre.
+fn console(k: i64 = game.KEY_F2)
+    _tecla_consola = k
+    _comandos_de_serie()
+
+## Abre o cierra la consola desde el código (por ejemplo, desde un menú).
+fn show_console(on: bool = true)
+    _comandos_de_serie()
+    _consola = on
+
+## ¿Está abierta la consola? Útil para no mover al jugador mientras se escribe.
+fn console_open() -> bool => _consola
+
+## Añade un comando a la consola. `f` recibe las palabras escritas tras el nombre y
+## devuelve el texto que se muestra (puede ser "").
+##
+##     fn cmd_vida(args: [str]) -> str
+##         if args.len == 0 => return "uso: vida N"
+##         vida = args[0].to_int()
+##         return "vida = $vida"
+fn command(name: str, help: str, f: fn([str]) -> str)
+    for i in 0.._nombres.len
+        if _nombres[i] == name
+            _ayudas[i] = help
+            _fns[i] = f
+            return
+    _nombres.push(name)
+    _ayudas.push(help)
+    _fns.push(f)
+
+## Escribe una línea en la consola (se ve al abrirla).
+fn log(text: str)
+    for l in text.split("\n")
+        _salida.push(l)
+    while _salida.len > 200
+        _salida.remove(0)
+
+## Ejecuta una orden como si se hubiera escrito en la consola y devuelve su respuesta.
+fn run(line: str) -> str
+    let partes = line.trim().split(" ")
+    var palabras: [str] = []
+    for p in partes
+        if p != "" => palabras.push(p)
+    if palabras.len == 0 => return ""
+    let nombre = palabras[0].lower()
+    var args: [str] = []
+    for i in 1..palabras.len => args.push(palabras[i])
+    for i in 0.._nombres.len
+        if _nombres[i] == nombre
+            let f = _fns[i]
+            return f(args)
+    return "no existe la orden '$nombre' (escribe ayuda)"
+
+## Muestra un valor con nombre en el panel durante este fotograma.
+fn watch(name: str, value: str)
+    _vig_n.push(name)
+    _vig_v.push(value)
+
+## Dibuja las formas de colisión del mundo: estáticas en gris, dinámicas en verde,
+## disparadores en amarillo; una raya marca la velocidad.
+## Llámalo dentro de la cámara (entre cam.begin() y cam.end()).
+fn draw_world(w: physics.World)
+    _teclas()
+    if not visible => return
+    for c in w.bodies
+        if not c.active => continue
+        var color = COLOR_DYNAMIC
+        if c.trigger => color = COLOR_TRIGGER
+        elif c.is_static => color = COLOR_STATIC
+        _forma(c, color)
+        if not c.is_static and (c.vx != 0 or c.vy != 0)
+            game.line(c.x, c.y, c.x + c.vx * 0.1, c.y + c.vy * 0.1, 1, 0xFFFFFF90)
+
+fn _forma(c: physics.Collider, color: u32)
+    let n = c.verts.len / 2
+    let r = c.radius
+    if n == 1
+        game.circle_lines(c.x + c.verts[0], c.y + c.verts[1], max(r, 1.0), 1, color)
+    elif n == 2
+        // cápsula: segmento con radio
+        let ax = c.x + c.verts[0]
+        let ay = c.y + c.verts[1]
+        let bx = c.x + c.verts[2]
+        let by = c.y + c.verts[3]
+        game.circle_lines(ax, ay, r, 1, color)
+        game.circle_lines(bx, by, r, 1, color)
+        game.line(ax - r, ay, bx - r, by, 1, color)
+        game.line(ax + r, ay, bx + r, by, 1, color)
+    else
+        var pts: [f64] = []
+        for i in 0..n
+            pts.push(c.x + c.verts[i * 2])
+            pts.push(c.y + c.verts[i * 2 + 1])
+        game.polyline(pts, 1, color, closed: true)
+        if c.one_way => game.line(pts[0], pts[1] - 2, pts[2], pts[3] - 2, 2, color)
+
+## Dibuja un camino de `nav.find` ([x0, y0, x1, y1, ...] en casillas) sobre casillas de
+## `cell` píxeles. Llámalo dentro de la cámara.
+fn draw_path(path: [i64], cell: f64, color: u32 = 0xFF6AD5FF)
+    _teclas()
+    if not visible or path.len < 2 => return
+    let m = cell / 2
+    var i = 0
+    while i + 3 < path.len
+        game.line(path[i] as f64 * cell + m, path[i + 1] as f64 * cell + m,
+                  path[i + 2] as f64 * cell + m, path[i + 3] as f64 * cell + m, 2, color)
+        i += 2
+    i = 0
+    while i + 1 < path.len
+        game.circle(path[i] as f64 * cell + m, path[i + 1] as f64 * cell + m, 3, color)
+        i += 2
+
+## Dibuja el panel (FPS, perfilador, valores vigilados, grabación) y la consola.
+## Llámalo al final del fotograma, fuera de la cámara.
+fn draw()
+    _teclas()
+    if _consola => _escribir()
+    if visible
+        var y = 10.0
+        if _panel
+            game.draw_profile(10, y)
+            y += (profile._count() + 2) as f64 * 18 + 16
+        if _vig_n.len > 0
+            game.rect(10, y, 300, _vig_n.len as f64 * 18 + 8, 0x000000C0)
+            for i in 0.._vig_n.len
+                game.text(_vig_n[i], 16, y + 4 + i as f64 * 18, 13, game.GRAY)
+                game.text(_vig_v[i], 130, y + 4 + i as f64 * 18, 13, game.WHITE)
+            y += _vig_n.len as f64 * 18 + 16
+        if recording() => game.text("● grabando ({frames()} fotogramas)", 10, y, 14, game.RED)
+        elif replaying() => game.text("▶ repitiendo ({frames()} fotogramas)", 10, y, 14, game.CYAN)
+    _vig_n.clear()
+    _vig_v.clear()
+    if _consola => _dibujar_consola()
+
+fn _teclas()
+    // se llama varias veces por fotograma: sólo la primera mira las teclas
+    if _ultimo == game.frame() => return
+    _ultimo = game.frame()
+    if _tecla >= 0 and game.key_pressed(_tecla) and not _consola => visible = not visible
+    if _tecla_consola >= 0
+        let abrir = game.key_pressed(_tecla_consola) or game.key_pressed(game.KEY_GRAVE) or game.key_pressed(game.KEY_OEM_5)
+        if abrir
+            _consola = not _consola
+            _abierta_en = _ultimo
+        elif _consola and game.key_pressed(game.KEY_ESCAPE)
+            _consola = false
+
+var _ultimo = -1
+var _abierta_en = -1
+
+fn _escribir()
+    if _abierta_en != _ultimo                 // no meter la tecla º que abrió la consola
+        _linea += game.typed()
+    if game.key_pressed(game.KEY_BACKSPACE) and _linea.len > 0
+        // borrar el último carácter (aunque ocupe varios bytes)
+        var corte = _linea.len - 1
+        while corte > 0 and (_linea[corte] & 0xC0) == 0x80
+            corte -= 1
+        _linea = _linea[0..corte]
+    if game.key_pressed(game.KEY_UP) and _historial.len > 0
+        _hist_i = _historial.len - 1 if _hist_i < 0 else max(_hist_i - 1, 0)
+        _linea = _historial[_hist_i]
+    if game.key_pressed(game.KEY_DOWN) and _hist_i >= 0
+        _hist_i += 1
+        if _hist_i >= _historial.len
+            _hist_i = -1
+            _linea = ""
+        else
+            _linea = _historial[_hist_i]
+    if game.key_pressed(game.KEY_ENTER) and _linea.trim() != ""
+        log("> " + _linea)
+        _historial.push(_linea)
+        _hist_i = -1
+        let r = run(_linea)
+        if r != "" => log(r)
+        _linea = ""
+
+fn _dibujar_consola()
+    let w = game.width() as f64
+    let h = min(game.height() as f64 * 0.45, 320.0)
+    game.rect(0, 0, w, h, 0x0B0B14E6)
+    game.rect(0, h - 2, w, 2, 0x7A5CFFFF)
+    let filas = ((h - 40) / 18) as i64
+    let desde = max(0, _salida.len - filas)
+    for i in desde.._salida.len
+        game.text(_salida[i], 10, 8 + (i - desde) as f64 * 18, 14, 0xD8D8E8FF)
+    let cursor = "_" if (game.time() * 2) as i64 % 2 == 0 else " "
+    game.text("> " + _linea + cursor, 10, h - 28, 15, game.WHITE)
+
+fn _comandos_de_serie()
+    if _de_serie => return
+    _de_serie = true
+    command("ayuda", "ayuda: lista las órdenes", _cmd_ayuda)
+    command("fps", "fps: muestra u oculta el panel de rendimiento", _cmd_fps)
+    command("pausa", "pausa: pausa o reanuda el juego", _cmd_pausa)
+    command("lento", "lento X: velocidad del juego (1 normal, 0.5 la mitad)", _cmd_lento)
+    command("grabar", "grabar archivo: empieza a grabar la entrada", _cmd_grabar)
+    command("repetir", "repetir archivo: repite una grabación", _cmd_repetir)
+    command("parar", "parar: termina la grabación o la repetición", _cmd_parar)
+    command("limpiar", "limpiar: vacía la consola", _cmd_limpiar)
+
+fn _cmd_ayuda(args: [str]) -> str
+    var s = ""
+    for i in 0.._ayudas.len
+        s += ("\n" if i > 0 else "") + "  " + _ayudas[i]
+    return s
+fn _cmd_fps(args: [str]) -> str
+    _panel = not _panel
+    return "panel " + ("visible" if _panel else "oculto")
+fn _cmd_pausa(args: [str]) -> str
+    game.pause(not game.paused())
+    return "en pausa" if game.paused() else "en marcha"
+fn _cmd_lento(args: [str]) -> str
+    if args.len == 0 or not args[0].is_number() => return "uso: lento 0.5"
+    game.time_scale(args[0].to_float())
+    return "velocidad x{args[0]}"
+fn _cmd_grabar(args: [str]) -> str
+    if args.len == 0 => return "uso: grabar partida.rec"
+    return "grabando en " + args[0] if record(args[0]) else "no se pudo crear " + args[0]
+fn _cmd_repetir(args: [str]) -> str
+    if args.len == 0 => return "uso: repetir partida.rec"
+    return "repitiendo " + args[0] if replay(args[0]) else "no es una grabación: " + args[0]
+fn _cmd_parar(args: [str]) -> str
+    stop()
+    return "parado"
+fn _cmd_limpiar(args: [str]) -> str
+    _salida.clear()
+    return ""
+
+## Empieza a grabar la entrada en `path` (también pone y guarda una semilla de rand).
+## Devuelve false si no se puede crear el archivo o no hay ventana (o con raylib).
+fn record(path: str) -> bool
+    let semilla = (time.now() * 1000000) as i64 & 0x7FFFFFFFFFFF
+    if not lich_cv_record_start(path, semilla) => return false
+    rand.seed(semilla as u64)
+    return true
+
+## Repite una grabación: el juego recibe la entrada grabada en vez de la real, con el
+## mismo dt, y rand vuelve a la semilla grabada. Al acabar vuelve la entrada real.
+fn replay(path: str) -> bool
+    let semilla = lich_cv_replay_start(path)
+    if semilla < 0 => return false
+    rand.seed(semilla as u64)
+    return true
+
+## Termina la grabación o la repetición.
+fn stop() => lich_cv_record_stop()
+fn recording() -> bool => lich_cv_recording()
+fn replaying() -> bool => lich_cv_replaying()
+## Fotogramas grabados o repetidos hasta ahora.
+fn frames() -> i64 => lich_cv_record_frames()
+
+var _x = 0
+fn _cmd_x(args: [str]) -> str
+    _x = args.len
+    return "x = $_x"
+
+test "consola: órdenes propias, de serie y desconocidas"
+    console()
+    command("x", "x ...: cuenta las palabras", _cmd_x)
+    assert_eq(run("x a b c"), "x = 3")
+    assert_eq(run("  X   uno  "), "x = 1")
+    assert(run("nada").starts_with("no existe la orden"))
+    assert(run("ayuda").contains("lento X"))
+    assert_eq(run(""), "")
+    assert_eq(run("lento"), "uso: lento 0.5")
+
+test "watch se vacía en cada fotograma"
+    watch("a", "1")
+    assert_eq(_vig_n.len, 1)
+    _vig_n.clear()
+    _vig_v.clear()

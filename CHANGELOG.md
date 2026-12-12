@@ -17,6 +17,12 @@
 - **Perfilador** `profile` y superposición `game.draw_profile`; `process.start` para lanzar programas sin esperar.
 - Banco `tools/bench_juego.lich` con ocho escenas y tabla antes/después en `docs/19-rendimiento.md`.
 - Plantillas nuevas: `lich new -t platformer` y `lich new -t topdown`.
+- **Depuración en el juego** (`debug`): formas de colisión, caminos, valores vigilados, consola con órdenes propias y grabar y repetir partidas idénticas.
+- **Menús y HUD** (`menu`): menús con teclado, mando y ratón, barras de vida con rastro y rejilla de inventario.
+- **Física con giros**: `rotates: true`, bisagras, cuerdas y muelles (`add_hinge`, `add_rope`, `add_spring`).
+- **Tiled completo**: capas en base64 con zlib o gzip, mapas infinitos, isométricos, escalonados y hexagonales (`to_screen`, `to_cell`).
+- `tools/probar_entrada.lich`: comprueba en un minuto el teclado, el ratón y el mando reales.
+- Documentación renovada: portada con las novedades, [guía del motor 2D](docs/46-guia-motor-2d.md) con galería, tiempo de lectura y enlace para mejorar cada página.
 - Documento nuevo: [estado del motor 2D y qué falta](docs/45-estado-motor-2d.md).
 
 ### Lenguaje y errores
