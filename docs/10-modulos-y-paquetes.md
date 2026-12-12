@@ -27,6 +27,26 @@ Todo lo declarado en un módulo es accesible con `modulo.nombre`. Por
 convención, los nombres que empiezan por `_` son **internos**: no se importan
 con `from x use *` y no deberían usarse desde fuera.
 
+### Cambiar variables de otro módulo
+
+Las variables declaradas con `var` en un módulo se pueden leer **y cambiar** desde
+fuera con `modulo.nombre`. Las declaradas con `let` o `const` sólo se leen: el
+compilador da un error claro si intentas cambiarlas.
+
+```lich
+use math
+
+var nivel = 1        # en tu módulo 'ajustes' sería:  ajustes.nivel = 2
+
+fn main()
+    nivel += 1
+    print(nivel, math.PI)
+    # math.PI = 3   -> error: no se puede modificar 'math.PI': es constante en el módulo 'math'
+```
+
+Si una variable sólo debe cambiar de una forma controlada (por ejemplo, un volumen
+entre 0 y 100), sigue siendo buena idea ofrecer una función que la cambie.
+
 ### Orden e inicialización
 
 El orden de las declaraciones no importa. Las variables globales de cada

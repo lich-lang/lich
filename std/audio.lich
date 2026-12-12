@@ -1,0 +1,163 @@
+## audio — sonido completo: grupos con volumen, música en streaming (OGG y WAV), fundidos,
+## bucles con punto de inicio, variación de tono y sonido según la posición.
+##
+##     use audio
+##     let salto = audio.load("salto.wav", group: "efectos")
+##     salto.play(pitch_var: 0.08)                    // cada salto suena un poco distinto
+##     var tema = audio.stream("bosque.ogg", group: "musica", loop_start: 4.2)
+##     tema.play(fade_in: 2)
+##     audio.group_volume("musica", 0.5)
+##     // sonido en el mundo: el que escucha es la cámara
+##     audio.listener(cam.x, cam.y)
+##     let pasos = audio.load("paso.ogg")
+##     pasos.play_at(enemigo.x, enemigo.y)
+##
+## Los sonidos cortos (load) se descodifican enteros en memoria; la música (stream) se lee
+## poco a poco mientras suena, así no ocupa memoria aunque dure diez minutos. Admite WAV
+## (PCM de 8, 16, 24 y 32 bits) y OGG Vorbis. El mezclador interpola entre muestras (suena
+## limpio al cambiar el tono) y tiene un limitador suave para que muchas voces juntas no
+## se rompan.
+
+csource "lich_audio.c"
+link "winmm"
+
+extern fn lich_audio_load(path: str) -> i64
+extern fn lich_audio_replace(id: i64, path: str) -> bool
+extern fn lich_audio_play2(snd: i64, vol: f64, pan: f64, pitch: f64, looped: bool, group: i64, positional: bool, x: f64, y: f64, fade_in: f64) -> i64
+extern fn lich_audio_stream_open(path: str, looped: bool, loop_start: f64) -> i64
+extern fn lich_audio_stream_play(sid: i64, vol: f64, group: i64, fade_in: f64) -> i64
+extern fn lich_audio_stream_length(sid: i64) -> f64
+extern fn lich_audio_stop(v: i64)
+extern fn lich_audio_stop_all()
+extern fn lich_audio_set_volume(v: i64, vol: f64)
+extern fn lich_audio_playing(v: i64) -> bool
+extern fn lich_audio_master(v: f64)
+extern fn lich_audio_length(s: i64) -> f64
+extern fn lich_audio_fade(v: i64, target: f64, secs: f64, stop: bool)
+extern fn lich_audio_set_pitch(v: i64, p: f64)
+extern fn lich_audio_set_pos(v: i64, x: f64, y: f64)
+extern fn lich_audio_group_volume(g: i64, v: f64)
+extern fn lich_audio_get_group_volume(g: i64) -> f64
+extern fn lich_audio_listener(x: f64, y: f64)
+extern fn lich_audio_falloff(r: f64, m: f64)
+extern fn lich_audio_voice_time(v: i64) -> f64
+extern fn lich_audio_tone(freq: f64, secs: f64, wave: i64, decay: f64) -> i64
+
+use fs
+use rand
+
+var _grupos: [str] = ["default"]
+
+# Número de un grupo por su nombre (se crea la primera vez; hasta 16).
+fn _grupo(name: str) -> i64
+    for i in 0.._grupos.len
+        if _grupos[i] == name => return i
+    if _grupos.len >= 16 => panic("audio: como mucho hay 16 grupos de sonido (ya existen: $(_grupos.join(", ")))")
+    _grupos.push(name)
+    return _grupos.len - 1
+
+## Algo que está sonando: se puede parar, fundir, cambiar de volumen, de tono o de sitio.
+struct Voice
+    id: i64
+
+    fn stop(self) => lich_audio_stop(self.id)
+    ## Cambia el volumen poco a poco hasta `volume` en `seconds`.
+    fn fade_to(self, volume: f64, seconds: f64) => lich_audio_fade(self.id, volume, seconds, false)
+    ## Baja el volumen hasta 0 en `seconds` y se para.
+    fn fade_out(self, seconds: f64) => lich_audio_fade(self.id, 0, seconds, true)
+    fn volume(self, v: f64) => lich_audio_set_volume(self.id, v)
+    fn pitch(self, p: f64) => lich_audio_set_pitch(self.id, p)
+    ## Mueve un sonido posicional (por ejemplo, un motor que se aleja).
+    fn move(self, x: f64, y: f64) => lich_audio_set_pos(self.id, x, y)
+    fn playing(self) -> bool => lich_audio_playing(self.id)
+    ## Segundos que lleva sonando.
+    fn time(self) -> f64 => lich_audio_voice_time(self.id)
+
+## Un sonido corto cargado en memoria.
+struct Sound
+    id: i64
+    group: i64 = 0
+
+    fn ok(self) -> bool => self.id > 0
+    fn length(self) -> f64 => lich_audio_length(self.id)
+
+    ## Lo reproduce. pitch_var: variación de tono al azar (0.1 = ±10 %), para que los
+    ## sonidos que se repiten mucho (pasos, golpes) no cansen.
+    fn play(self, volume: f64 = 1, pan: f64 = 0, pitch: f64 = 1, pitch_var: f64 = 0, looped: bool = false, fade_in: f64 = 0) -> Voice
+        let p = pitch * (1 + rand.range(-pitch_var, pitch_var)) if pitch_var > 0 else pitch
+        return Voice(lich_audio_play2(self.id, volume, pan, p, looped, self.group, false, 0, 0, fade_in))
+
+    ## Lo reproduce en un punto del mundo: suena más flojo cuanto más lejos del oyente
+    ## (audio.listener) y a la izquierda o a la derecha según dónde esté.
+    fn play_at(self, x: f64, y: f64, volume: f64 = 1, pitch_var: f64 = 0, looped: bool = false) -> Voice
+        let p = 1 + rand.range(-pitch_var, pitch_var) if pitch_var > 0 else 1.0
+        return Voice(lich_audio_play2(self.id, volume, 0, p, looped, self.group, true, x, y, 0))
+
+## Una música en streaming.
+class Music
+    sid: i64
+    group: i64 = 0
+    voice: Voice = Voice(0)
+
+    fn ok(self) -> bool => self.sid > 0
+    ## Empieza desde el principio (con fundido de entrada opcional).
+    fn play(self, volume: f64 = 1, fade_in: f64 = 0) -> Voice
+        self.voice = Voice(lich_audio_stream_play(self.sid, volume, self.group, fade_in))
+        return self.voice
+    ## Para (con fundido de salida opcional).
+    fn stop(self, fade_out: f64 = 0)
+        if fade_out > 0
+            self.voice.fade_out(fade_out)
+        else
+            self.voice.stop()
+    fn fade_to(self, volume: f64, seconds: f64) => self.voice.fade_to(volume, seconds)
+    fn playing(self) -> bool => self.voice.playing()
+    ## Duración total y segundos que lleva sonando.
+    fn length(self) -> f64 => lich_audio_stream_length(self.sid)
+    fn time(self) -> f64 => self.voice.time()
+
+## Carga un sonido WAV u OGG entero en memoria (efectos cortos). group: su grupo de volumen.
+fn load(path: str, group: str = "efectos") -> Sound
+    if not fs.exists(path) => panic("audio.load: no existe el archivo '$path'")
+    let id = lich_audio_load(path)
+    if id <= 0 => panic("audio.load: no se pudo cargar '$path' (¿es WAV PCM u OGG Vorbis? ¿hay dispositivo de sonido?)")
+    return Sound(id, _grupo(group))
+
+## Genera un efecto sin archivo: wave 0 seno, 1 cuadrada (retro), 2 sierra, 3 ruido
+## (explosiones); decay: lo rápido que se apaga.
+fn tone(freq: f64, seconds: f64, wave: i64 = 1, decay: f64 = 6, group: str = "efectos") -> Sound
+    let id = lich_audio_tone(freq, seconds, wave, decay)
+    if id <= 0 => panic("audio.tone: no se pudo crear el sonido (¿hay dispositivo de sonido?)")
+    return Sound(id, _grupo(group))
+
+## Abre una música en streaming (OGG o WAV). loop: vuelve a empezar al acabar, desde el
+## segundo loop_start (para canciones con una introducción que no se repite).
+fn stream(path: str, group: str = "musica", looped: bool = true, loop_start: f64 = 0) -> Music
+    if not fs.exists(path) => panic("audio.stream: no existe el archivo '$path'")
+    let sid = lich_audio_stream_open(path, looped, loop_start)
+    if sid <= 0 => panic("audio.stream: no se pudo abrir '$path' (¿es OGG Vorbis o WAV PCM, mono o estéreo?)")
+    return Music(sid, _grupo(group))
+
+## Volumen de un grupo (0..1): "musica", "efectos" o los que uses.
+fn group_volume(name: str, v: f64) => lich_audio_group_volume(_grupo(name), v)
+fn get_group_volume(name: str) -> f64 => lich_audio_get_group_volume(_grupo(name))
+## Volumen general.
+fn master(v: f64) => lich_audio_master(v)
+## Dónde está el que escucha (normalmente la cámara), para los sonidos posicionales.
+fn listener(x: f64, y: f64) => lich_audio_listener(x, y)
+## Hasta `near` píxeles un sonido posicional suena entero; a partir de `far` no se oye.
+fn falloff(near: f64, far: f64) => lich_audio_falloff(near, far)
+## Para todo.
+fn stop_all() => lich_audio_stop_all()
+
+## Pasa de una música a otra fundiéndolas en `seconds`.
+fn crossfade(old: Music, new_music: Music, seconds: f64 = 1.5, volume: f64 = 1)
+    old.stop(fade_out: seconds)
+    new_music.play(volume, fade_in: seconds)
+
+test "grupos por nombre"
+    let a = _grupo("musica")
+    let b = _grupo("efectos")
+    assert(a != b)
+    assert_eq(_grupo("musica"), a)
+    assert_eq(_grupo("default"), 0)

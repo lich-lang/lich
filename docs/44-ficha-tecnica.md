@@ -1,6 +1,6 @@
 # Ficha técnica completa
 
-Estado de Lich **0.1.0 Alpha.0**: todo lo que tiene, cómo funciona, lo que no tiene,
+Estado de Lich **0.2.0 Alpha.0**: todo lo que tiene, cómo funciona, lo que no tiene,
 lo que está en marcha y sus limitaciones conocidas. Leyenda:
 
 * ✅ **Hecho y probado** (tiene pruebas automáticas o se ha comprobado a mano).
@@ -15,7 +15,7 @@ lo que está en marcha y sus limitaciones conocidas. Leyenda:
 | | |
 |---|---|
 | Nombre | **Lich** (antes Lyra y Orvyn) · creador original: **ThLicht** |
-| Versión | `0.1.0 Alpha.0` (canal Alpha: puede haber cambios incompatibles) |
+| Versión | `0.2.0 Alpha.0` (canal Alpha: puede haber cambios incompatibles) |
 | Licencia | MIT, con `NOTICE` de créditos y reglas de nombre/logo para forks |
 | Idioma | palabras clave en inglés corto; mensajes, documentación y librería comentada **en español** |
 | Paradigma | imperativo y orientado a objetos, con toques funcionales (lambdas, `then`, `map`/`filter`) |
@@ -39,7 +39,7 @@ lo que está en marcha y sus limitaciones conocidas. Leyenda:
 | Compilador de referencia (`compiler/lichc`) | Python 3.10+ | ~8 600 líneas | ✅ |
 | Compilador en Lich (`compiler/lich`) | Lich | ~500 líneas (lexer) | 🔧 lexer ✅, parser y codegen ❌ |
 | Runtime (`runtime/`) | C11 | ~5 100 líneas | ✅ |
-| Librería estándar (`std/`) | Lich (+ C) | 40 módulos, ~5 700 líneas | ✅ |
+| Librería estándar (`std/`) | Lich (+ C) | 54 módulos, ~11 300 líneas | ✅ |
 | Herramientas (`tools/`) | Lich | 11 herramientas | ✅ |
 | Extensión VS Code | JavaScript sin dependencias | ~850 líneas | ✅ |
 | Gramática tree-sitter | JS + C + `.scm` | 8 consultas, 10 pruebas | ✅ |
@@ -102,7 +102,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 | `class` | por referencia, herencia, `nil` posible | ✅ |
 | `enum` | enteros con nombre, `.Variante` abreviado | ✅ |
 | `interface` | contrato de métodos (punteros gruesos) | ✅ |
-| Alias | `type Puntos = [i64]` | 🟡 (no se pueden usar como función constructora) |
+| Alias | `type Puntos = [i64]`; sirven de constructor: `Puntos(1, 2)`, `type Pos = Punto` → `Pos(1, 2)` | ✅ |
 | **Genéricos de usuario** | `fn primero<T>(...)`, `struct Caja<T>` | ❌ ([LEP-0001](evolucion/LEP-0001-genericos.md)) |
 | **Enums con datos** / `Option` / `Result` | como en Rust | ❌ ([LEP-0003](evolucion/LEP-0003-enums-con-datos.md)) |
 | Tuplas | `(a, b)` como tipo | ❌ |
@@ -213,7 +213,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 | Entornos **virtuales** (`.lich-env`) y **global** (`~/.lich/global`) | ✅ |
 | **Varias versiones de Lich instaladas a la vez** (`lich use`, `.lich-version`) | ✅ |
 | Registro central de paquetes (como crates.io / PyPI) | ❌ |
-| Asignar desde fuera a una variable global de otro módulo | ❌ (usa funciones «setter») |
+| Asignar desde fuera a una variable `var` de otro módulo (`ajustes.volumen = 80`) | ✅ (`let`/`const` dan un error claro) |
 
 ---
 
@@ -249,12 +249,12 @@ then by requires ensures inline noinline hot cold unchecked export`.
   (modo debug), código de salida 101.
 * ✅ Avisos (`aviso[W...]`) además de errores.
 * 🟡 Algunos errores del compilador de C pueden aparecer si Lich genera C inválido (es un
-  fallo de Lich: se reporta con `lich build --emit-c`). Caso conocido: operar sobre el
-  resultado de una `prop` en ciertas expresiones (solución: guardar en una variable).
+  fallo de Lich: se reporta con `lich build --emit-c`). No hay casos conocidos abiertos
+  (el de operar sobre el resultado de una `prop` se corrigió en 0.1.1).
 
 ---
 
-## 13. Librería estándar (40 módulos)
+## 13. Librería estándar (54 módulos)
 
 | Área | Módulos | Lo que incluye |
 |---|---|---|
@@ -264,7 +264,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 | Terminal | `term` `cli` | colores, menús, barras de progreso; argumentos |
 | Datos | `json` `csv` `data` `stats` `store` `sql` | JSON; CSV; tablas tipo DataFrame; estadística; clave-valor en archivo; **SQLite, PostgreSQL, MySQL** |
 | Imágenes | `image` | PNG (leer y escribir), ICO, recortar, escalar, mezclar |
-| Juegos 2D | `game` `scene` `sprite` `tilemap` `physics` `particles` `tween` | ventana, dibujo, texto Unicode, entrada, mandos, sonido, cámara; escenas y entidades; animaciones; mapas; física; partículas; suavizados |
+| Juegos 2D | `game` `scene` `sprite` `tilemap` `physics` `particles` `tween` `profile` `pool` `light` `camera` `anim` `seq` `nav` `audio` `input` `save` `res` `loc` | ventana, dibujo, texto Unicode, entrada, mandos, sonido, cámara; escenas y entidades; animaciones; mapas; física; partículas; suavizados; perfilador por zonas; pools de casillas; luces y sombras 2D; cámara completa y parallax; animaciones fluidas; secuencias; mundo físico; Tiled; A*; audio con grupos y streaming; controles por acciones; partidas; recursos; idiomas |
 | Interfaces | `ui` `app` | interfaz inmediata (botones, campos, listas, pestañas, desplazamiento); apps con pantallas, secciones, diálogos y ajustes |
 | 3D | `gfx` | OpenGL: modelos OBJ, formas, luces, niebla, cámaras |
 | GPU moderna | `vulkan` `spirv` | Vulkan 2D: rectángulos, texto, formas suavizadas, shaders propios |
@@ -279,12 +279,38 @@ then by requires ensures inline noinline hot cold unchecked export`.
   hay buffers de vértices, texturas ni 3D. Ventana sólo en Windows.
 * 🟡 `gfx` usa OpenGL clásico (listas de visualización), no shaders modernos.
 * 🟡 `game`, `ui`, `app` usan OpenGL + GDI en Windows; en Linux/macOS necesitan raylib.
+* ✅ `game` dibuja por lotes (buffers de vértices, con respaldo para OpenGL 1.1), con atlas
+  automático de imágenes y letras, sin límite de imágenes ni de tamaños de letra, y recorta
+  lo que no se ve. Contadores: `game.draw_calls()`, `vertices()`, `texture_switches()`,
+  `culled()` (sólo en Windows) y `allocations()`.
+* ✅ Bucle de juego: paso fijo con interpolación (`fixed_update`, `alpha`), límite de FPS
+  preciso (`target_fps`), pausa y cámara lenta que también respetan `every`/`after`.
+* ✅ Dibujo 2D: origen y volteo de sprites, orden por capa y por Y, cuatro modos de mezcla,
+  polígonos, arcos, Bézier, degradados, 9-slice, lienzos, resolución virtual con escalado
+  entero, efectos de pantalla, shaders 2D (propios e incluidos), luces con sombras (`light`)
+  y texto con fuentes TTF, ajuste de línea, contorno, sombra y color por trozo.
+* ✅ Cámara y animación: `camera` (suavizado independiente de los FPS, zona muerta,
+  anticipación, límites, zoom a un punto, temblor, transiciones, pantalla dividida y
+  parallax), `anim` (fundido entre fotogramas y animaciones, eventos, estiramiento,
+  Aseprite), `seq` (secuencias) y emisores de partículas con curvas y presets.
+* ✅ Física y mundo: `physics.World` (cajas, círculos, cápsulas, polígonos, rampas,
+  plataformas de un sentido, capas, disparadores, eventos, rayos, consultas, barrido para
+  balas, rejilla espacial), controladores `Platformer` y `TopDown`, mapas de Tiled con
+  trozos precargados, autotiles y casillas animadas, y `nav` (A*, línea y campo de visión).
+* ✅ Sonido, entrada y datos: `audio` (grupos, OGG/WAV en streaming, fundidos, bucles con
+  inicio, tono, posición), `input` (acciones, ejes, varios mandos, remapeo guardado, ratón
+  relativo), `save` (ranuras, versión, escritura segura), `res` (caché, carga en segundo
+  plano, recarga en caliente), entidades con grupos y componentes, y `loc` (idiomas).
+* 🟡 Física: las formas no giran (sin rotación de cuerpos ni articulaciones).
+* 🟡 Con raylib: el orden por capa/Y no se aplica (se dibuja en orden de llegada),
+  `BLEND_SCREEN` se aproxima con suma de colores, los lienzos no se anidan y los JPG
+  dependen de cómo se compiló raylib.
 * 🟡 `sql`: SQLite se prueba en cada versión; PostgreSQL y MySQL usan sus bibliotecas
   oficiales pero no tienen pruebas automáticas.
-* 🟡 `image` sólo lee PNG (no JPEG ni WebP).
+* 🟡 `image` sólo lee PNG (no JPEG ni WebP); `game.load_image` sí abre JPG (y en Windows GIF y TIF).
 * 🟡 `zip` guarda sin comprimir (método *store*) y no descomprime.
 * 🟡 `web` y `net`: sin HTTPS/TLS.
-* 🟡 `process.spawn` espera a que termine el programa (no es asíncrono).
+* ✅ `process.start` lanza programas en segundo plano (`running`, `wait`, `kill`); `process.spawn` sigue esperando a que terminen.
 * ❌ Canales entre hilos (`chan`), `async`.
 
 ---
@@ -315,7 +341,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 
 ## 16. Herramientas
 
-**Orden `lich`:** `new` (plantillas *app, game, web, desktop, engine, lib*), `init`, `run`,
+**Orden `lich`:** `new` (plantillas *app, game, platformer, topdown, web, desktop, engine, lib*), `init`, `run`,
 `build` (`--release`, `--debug`, `--native`, `--no-bounds`, `--target`, `--lib`, `--lto`,
 `--cc`, `--emit-c`), `check` (`--json`, `--error-format`), `test` (`--filter`), `bench`,
 `watch`, `fmt`, `clean`, `repl`, `explain`, `std`, `doc`, `docs`, `task`, `bump`, `dist`,
@@ -331,7 +357,7 @@ then by requires ensures inline noinline hot cold unchecked export`.
 | Documentación sin conexión `lich docs` (44 capítulos, buscador, tema claro/oscuro) | ✅ |
 | Autocompletado de la terminal (PowerShell, bash) | ✅ |
 | Depurador propio | ❌ (se usa gdb a través de VS Code) |
-| Perfilador | ❌ (hay `bench` y `time`) |
+| Perfilador | ✅ módulo `profile`: zonas por fotograma, `report()` y `game.draw_profile()` |
 | Servidor de lenguaje LSP estándar | ❌ (VS Code usa `lich ide` / `check --json`) |
 
 ---
@@ -354,6 +380,12 @@ Medido con el mismo programa en 5 lenguajes (ARM64 nativo, mejor de 3): Lich que
 ×39,6. Al nivel de C en llamadas a funciones, cálculo numérico y ordenación; más lento
 (×2–5) en listas, textos y mapas por las comprobaciones de seguridad. Detalle en
 [Rendimiento](19-rendimiento.md).
+
+Para juegos 2D, `tools/bench_juego.lich` mide seis escenas (sprites, rectángulos, textos,
+partículas, colisiones y un mapa grande) en FPS, tiempo medio, percentil 99 y memoria.
+En Windows ARM64 con GPU Adreno X1-45, el renderizador por lotes de 0.2.0 (atlas
+automático y recorte de lo que no se ve) pasa de 73 a más de 1 400 FPS con 10 000
+sprites, de 136 a ~500 con 5 000 textos y de 32 a ~2 500 con un mapa de 500x500.
 
 ---
 
@@ -389,18 +421,13 @@ Medido con el mismo programa en 5 lenguajes (ARM64 nativo, mejor de 3): Lich que
 3. **Las lambdas no capturan** variables locales.
 4. Listas y mapas son **cabeceras**: una copia hecha antes de que el original crezca no ve
    los elementos nuevos.
-5. No se puede **asignar una variable global de otro módulo** directamente.
-6. Operar directamente sobre el resultado de una **`prop`** puede generar C inválido en
-   algunos casos: guárdalo antes en una variable.
-7. Los **alias `type`** no sirven como constructor.
-8. Un `{` o `$` seguido de texto dentro de un texto se interpreta como interpolación si
+5. Un `{` o `$` seguido de texto dentro de un texto se interpreta como interpolación si
    parece una expresión: usa `\{`, `\$` o un texto crudo `r"..."`.
-9. En `main(...)`, los parámetros **con valor por defecto** son opciones `--nombre`; sólo
+6. En `main(...)`, los parámetros **con valor por defecto** son opciones `--nombre`; sólo
    los que no tienen valor son posicionales.
-10. `process.spawn` bloquea hasta que termina el proceso.
-11. Gráficos de ventana y Vulkan sólo en **Windows**; Vulkan sólo **2D**.
-12. Sin HTTPS, sin JPEG, `zip` sin compresión.
-13. Plataformas distintas de Windows **sin pruebas de ejecución automáticas**.
+7. Gráficos de ventana y Vulkan sólo en **Windows**; Vulkan sólo **2D**.
+8. Sin HTTPS, `zip` sin compresión (JPEG ya se carga en `game`).
+9. Plataformas distintas de Windows **sin pruebas de ejecución automáticas**.
 
 ---
 

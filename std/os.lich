@@ -11,6 +11,8 @@ extern fn lich_os_run(cmd: str) -> i64
 extern fn lich_os_platform() -> str
 extern fn lich_os_exe_path() -> str
 extern fn lich_os_set_env(name: str, value: str) -> bool
+extern fn lich_os_memory_used() -> i64
+extern fn lich_os_memory_peak() -> i64
 
 ## Argumentos de la línea de comandos (el primero es el programa).
 fn args() -> [str] => lich_os_args()
@@ -27,3 +29,18 @@ fn is_windows() -> bool => lich_os_platform() == "windows"
 fn exe_path() -> str => lich_os_exe_path()
 ## Cambia una variable de entorno de este programa (y de los que lance).
 fn set_env(name: str, value: str) -> bool => lich_os_set_env(name, value)
+## Bytes de memoria física (RAM) que usa este programa ahora mismo, o -1 si el sistema no
+## lo dice (macOS y WebAssembly). Útil para vigilar fugas en bucles largos:
+##
+##     print("RAM: {os.memory_used() as f64 / 1mb:.1} MB")
+fn memory_used() -> i64 => lich_os_memory_used()
+## Máximo de memoria física que ha llegado a usar el programa desde que empezó (bytes),
+## o -1 si el sistema no lo dice.
+fn memory_peak() -> i64 => lich_os_memory_peak()
+
+test "memoria del proceso"
+    let ahora = memory_used()
+    let pico = memory_peak()
+    if platform() == "windows" or platform() == "linux"
+        assert(ahora > 0)
+        assert(pico >= ahora)

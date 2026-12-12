@@ -1,0 +1,380 @@
+## camera — cámara 2D completa y fondos con parallax.
+##
+##     use camera
+##     var cam = camera.Camera2D(zoom: 2)
+##     cam.limits(0, 0, mapa_ancho, mapa_alto)
+##     // cada fotograma:
+##     cam.follow(jugador.x, jugador.y)
+##     cam.update(dt)
+##     cam.begin()
+##     dibujar_mundo()
+##     cam.end()
+##     dibujar_interfaz()
+##
+## Seguimiento suave (smooth), zona muerta (deadzone), anticipación (lookahead), límites
+## del nivel (limits), zoom hacia un punto (zoom_to), temblor (shake), transiciones
+## (move_to) y pantalla dividida (viewport). Todo lo que se mueve suave es independiente
+## de los FPS.
+
+use game
+use math
+use tween
+
+class Camera2D
+    ## Centro de lo que se ve (en coordenadas del mundo), zoom y giro (grados).
+    x: f64 = 0
+    y: f64 = 0
+    zoom: f64 = 1
+    rotation: f64 = 0
+    ## 0..1: cuánto se acerca al objetivo en cada 1/60 s (1 = de golpe, 0,1 = muy suave).
+    smooth: f64 = 0.15
+    _tx: f64 = 0
+    _ty: f64 = 0
+    _has_target: bool = false
+    _dz_w: f64 = 0
+    _dz_h: f64 = 0
+    _look: f64 = 0
+    _look_x: f64 = 0
+    _look_y: f64 = 0
+    _prev_tx: f64 = 0
+    _prev_ty: f64 = 0
+    _limits: bool = false
+    _lx0: f64 = 0
+    _ly0: f64 = 0
+    _lx1: f64 = 0
+    _ly1: f64 = 0
+    // temblor: "trauma" que baja solo; el movimiento es una suma de senos (suave, no a saltos)
+    _shake: f64 = 0
+    _shake_t: f64 = 0
+    _shake_dur: f64 = 0
+    _shake_time: f64 = 0
+    _sx: f64 = 0
+    _sy: f64 = 0
+    _sr: f64 = 0
+    // transición a un punto
+    _mv: bool = false
+    _mv_t: f64 = 0
+    _mv_dur: f64 = 0
+    _mv_x0: f64 = 0
+    _mv_y0: f64 = 0
+    _mv_x1: f64 = 0
+    _mv_y1: f64 = 0
+    _mv_ease: fn(f64) -> f64 = nil
+    // zoom hacia un punto
+    _zm: bool = false
+    _zm_t: f64 = 0
+    _zm_dur: f64 = 0
+    _zm_z0: f64 = 1
+    _zm_z1: f64 = 1
+    _zm_px: f64 = 0
+    _zm_py: f64 = 0
+    _zm_cx: f64 = 0
+    _zm_cy: f64 = 0
+    // pantalla dividida
+    _vp: bool = false
+    _vx: f64 = 0
+    _vy: f64 = 0
+    _vw: f64 = 0
+    _vh: f64 = 0
+
+    ## Coloca la cámara de golpe (sin suavizado).
+    fn set(self, x: f64, y: f64)
+        self.x = x
+        self.y = y
+        self._tx = x
+        self._ty = y
+        self._prev_tx = x
+        self._prev_ty = y
+        self._has_target = true
+
+    ## Sigue un punto (normalmente el jugador). Llámalo cada fotograma antes de update.
+    ## smooth: < 0 usa el de la cámara; 1 = sin suavizado.
+    fn follow(self, x: f64, y: f64, smooth: f64 = -1)
+        if smooth >= 0 => self.smooth = smooth
+        if not self._has_target
+            self.set(x, y)
+            return
+        self._tx = x
+        self._ty = y
+
+    ## Zona muerta: el objetivo puede moverse w x h píxeles alrededor del centro sin que
+    ## la cámara se mueva (en plataformas evita que tiemble con cada pasito).
+    fn deadzone(self, w: f64, h: f64)
+        self._dz_w = w
+        self._dz_h = h
+
+    ## Anticipación: adelanta la cámara hasta `amount` píxeles en la dirección en la que se
+    ## mueve el objetivo, para ver lo que viene.
+    fn lookahead(self, amount: f64) => self._look = amount
+
+    ## No enseña nada fuera del rectángulo del nivel (x0, y0)-(x1, y1).
+    fn limits(self, x0: f64, y0: f64, x1: f64, y1: f64)
+        self._limits = true
+        self._lx0 = x0
+        self._ly0 = y0
+        self._lx1 = x1
+        self._ly1 = y1
+    fn no_limits(self) => self._limits = false
+
+    ## Temblor de `strength` píxeles que se apaga en `seconds` (golpes, explosiones). Si ya
+    ## temblaba, se queda con el más fuerte.
+    fn shake(self, strength: f64, seconds: f64)
+        var actual = 0.0
+        if self._shake_dur > 0
+            let resto = max(0.0, 1 - self._shake_t / self._shake_dur)
+            actual = self._shake * resto * resto
+        if strength >= actual
+            self._shake = strength
+            self._shake_t = 0
+            self._shake_dur = seconds
+
+    ## Transición: va al punto (x, y) en `seconds` con un suavizado de tween (por defecto
+    ## in_out_cubic). Mientras dura, ignora follow.
+    fn move_to(self, x: f64, y: f64, seconds: f64, ease: fn(f64) -> f64 = nil)
+        self._mv = true
+        self._mv_t = 0
+        self._mv_dur = max(seconds, 0.0001)
+        self._mv_x0 = self.x
+        self._mv_y0 = self.y
+        self._mv_x1 = x
+        self._mv_y1 = y
+        self._mv_ease = ease
+
+    ## ¿Está haciendo una transición (move_to) o un zoom (zoom_to)?
+    fn busy(self) -> bool => self._mv or self._zm
+
+    ## Cambia el zoom a `z` en `seconds`, manteniendo quieto en la pantalla el punto del
+    ## mundo (px, py): acercarse a lo que se señala con el ratón, por ejemplo.
+    fn zoom_to(self, z: f64, px: f64, py: f64, seconds: f64 = 0.3)
+        requires z > 0, "camera.zoom_to: el zoom debe ser mayor que 0"
+        self._zm = true
+        self._zm_t = 0
+        self._zm_dur = max(seconds, 0.0001)
+        self._zm_z0 = self.zoom
+        self._zm_z1 = z
+        self._zm_px = px
+        self._zm_py = py
+        self._zm_cx = self.x
+        self._zm_cy = self.y
+
+    ## Pantalla dividida: esta cámara dibuja sólo en el rectángulo (x, y, w, h) de la pantalla.
+    fn viewport(self, x: f64, y: f64, w: f64, h: f64)
+        self._vp = true
+        self._vx = x
+        self._vy = y
+        self._vw = w
+        self._vh = h
+
+    ## Ancho y alto (en el mundo) de lo que se ve.
+    fn view_w(self) -> f64 => (self._vw if self._vp else game.width() as f64) / self.zoom
+    fn view_h(self) -> f64 => (self._vh if self._vp else game.height() as f64) / self.zoom
+
+    ## Avanza la cámara `dt` segundos. Llámalo una vez por fotograma.
+    fn update(self, dt: f64)
+        if dt <= 0 => return
+        // velocidad del objetivo para la anticipación
+        let vx = (self._tx - self._prev_tx) / dt
+        let vy = (self._ty - self._prev_ty) / dt
+        self._prev_tx = self._tx
+        self._prev_ty = self._ty
+        let k = 1 - (1 - clamp(self.smooth, 0.0, 1.0)).pow(dt * 60)     // igual a cualquier FPS
+        if self._look > 0
+            let la = 1 - (0.95).pow(dt * 60)
+            let objetivo_x = clamp(vx * 0.25, -self._look, self._look)
+            let objetivo_y = clamp(vy * 0.25, -self._look, self._look)
+            self._look_x += (objetivo_x - self._look_x) * la
+            self._look_y += (objetivo_y - self._look_y) * la
+        if self._zm
+            self._zm_t += dt
+            let t = tween.in_out_cubic(min(self._zm_t / self._zm_dur, 1.0))
+            self.zoom = self._zm_z0 + (self._zm_z1 - self._zm_z0) * t
+            // el punto (px, py) se queda en el mismo sitio de la pantalla
+            let r = self._zm_z0 / self.zoom
+            self.x = self._zm_px - (self._zm_px - self._zm_cx) * r
+            self.y = self._zm_py - (self._zm_py - self._zm_cy) * r
+            self._tx = self.x
+            self._ty = self.y
+            self._prev_tx = self.x
+            self._prev_ty = self.y
+            if self._zm_t >= self._zm_dur => self._zm = false
+        elif self._mv
+            self._mv_t += dt
+            let p = min(self._mv_t / self._mv_dur, 1.0)
+            let t = self._mv_ease(p) if self._mv_ease != nil else tween.in_out_cubic(p)
+            self.x = self._mv_x0 + (self._mv_x1 - self._mv_x0) * t
+            self.y = self._mv_y0 + (self._mv_y1 - self._mv_y0) * t
+            if p >= 1
+                self._mv = false
+                self._tx = self.x            // se queda ahí hasta el siguiente follow
+                self._ty = self.y
+                self._prev_tx = self.x
+                self._prev_ty = self.y
+        elif self._has_target
+            var gx = self._tx + self._look_x
+            var gy = self._ty + self._look_y
+            // zona muerta: sólo se mueve lo que el objetivo se sale de ella
+            if self._dz_w > 0
+                let dx = gx - self.x
+                gx = self.x + (dx - self._dz_w / 2 if dx > self._dz_w / 2 else (dx + self._dz_w / 2 if dx < -self._dz_w / 2 else 0.0))
+            if self._dz_h > 0
+                let dy = gy - self.y
+                gy = self.y + (dy - self._dz_h / 2 if dy > self._dz_h / 2 else (dy + self._dz_h / 2 if dy < -self._dz_h / 2 else 0.0))
+            self.x += (gx - self.x) * k
+            self.y += (gy - self.y) * k
+        if self._limits => self._clamp()
+        // temblor
+        self._sx = 0
+        self._sy = 0
+        self._sr = 0
+        if self._shake_dur > 0
+            self._shake_t += dt
+            self._shake_time += dt
+            let resto = max(0.0, 1 - self._shake_t / self._shake_dur)
+            let f = self._shake * resto * resto
+            let t = self._shake_time * 30
+            self._sx = f * (math.sin(t * 1.3) * 0.6 + math.sin(t * 2.9 + 1.7) * 0.4)
+            self._sy = f * (math.sin(t * 1.7 + 0.5) * 0.6 + math.sin(t * 3.1 + 2.3) * 0.4)
+            self._sr = f * 0.08 * math.sin(t * 1.1 + 0.9)
+            if resto <= 0 => self._shake_dur = 0
+
+    fn _clamp(self)
+        let w = self.view_w()
+        let h = self.view_h()
+        let ancho = self._lx1 - self._lx0
+        let alto = self._ly1 - self._ly0
+        self.x = (self._lx0 + ancho / 2) if w >= ancho else clamp(self.x, self._lx0 + w / 2, self._lx1 - w / 2)
+        self.y = (self._ly0 + alto / 2) if h >= alto else clamp(self.y, self._ly0 + h / 2, self._ly1 - h / 2)
+
+    ## A partir de aquí se dibuja el mundo visto por esta cámara.
+    fn begin(self)
+        if self._vp => game.region_begin(self._vx, self._vy, self._vw, self._vh)
+        game.camera_begin(self.x + self._sx, self.y + self._sy, self.zoom, self.rotation + self._sr)
+
+    ## Vuelve a dibujar sin cámara (para la interfaz).
+    fn end(self)
+        game.camera_end()
+        if self._vp => game.region_end()
+
+    ## Pasa un punto de la pantalla (p. ej. el ratón) a coordenadas del mundo de esta cámara.
+    fn to_world_x(self, sx: f64, sy: f64) -> f64
+        let a = -self.rotation * math.PI / 180
+        let dx = (sx - (self._vx if self._vp else 0.0) - (self._vw if self._vp else game.width() as f64) / 2) / self.zoom
+        let dy = (sy - (self._vy if self._vp else 0.0) - (self._vh if self._vp else game.height() as f64) / 2) / self.zoom
+        return self.x + dx * math.cos(a) - dy * math.sin(a)
+    fn to_world_y(self, sx: f64, sy: f64) -> f64
+        let a = -self.rotation * math.PI / 180
+        let dx = (sx - (self._vx if self._vp else 0.0) - (self._vw if self._vp else game.width() as f64) / 2) / self.zoom
+        let dy = (sy - (self._vy if self._vp else 0.0) - (self._vh if self._vp else game.height() as f64) / 2) / self.zoom
+        return self.y + dx * math.sin(a) + dy * math.cos(a)
+
+# ------------------------------------------------------------------ parallax
+## Una capa de fondo: una imagen que se mueve `factor` veces lo que la cámara (0 = quieta,
+## como el cielo; 1 = con el mundo) y puede repetirse sin fin a lo ancho o a lo alto.
+struct Layer
+    image: game.Image
+    factor: f64 = 0.5
+    y: f64 = 0
+    x: f64 = 0
+    scale: f64 = 1
+    repeat_x: bool = true
+    repeat_y: bool = false
+    speed_x: f64 = 0          # se mueve sola (nubes): píxeles por segundo
+    tint: u32 = 0xFFFFFFFF
+    _off: f64 = 0
+
+## Varias capas de fondo que dan sensación de profundidad.
+class Parallax
+    layers: [Layer]
+
+    ## Añade una capa (las primeras quedan detrás).
+    fn add(self, image: game.Image, factor: f64 = 0.5, y: f64 = 0, x: f64 = 0, scale: f64 = 1, repeat_x: bool = true,
+           repeat_y: bool = false, speed_x: f64 = 0, tint: u32 = 0xFFFFFFFF) -> i64
+        self.layers.push(Layer(image, factor, y, x, scale, repeat_x, repeat_y, speed_x, tint))
+        return self.layers.len - 1
+
+    ## Mueve las capas que van solas (speed_x).
+    fn update(self, dt: f64)
+        for i in 0..self.layers.len => self.layers[i]._off += self.layers[i].speed_x * dt
+
+    ## Dibuja las capas para la vista de la cámara, en coordenadas de pantalla (llámalo
+    ## antes de cam.begin()).
+    fn draw(self, cam: Camera2D)
+        let sw = game.width() as f64
+        let sh = game.height() as f64
+        for l in self.layers
+            let w = l.image.w as f64 * l.scale
+            let h = l.image.h as f64 * l.scale
+            if w <= 0 or h <= 0 => continue
+            // dónde cae el origen de la capa en la pantalla
+            let ox = l.x + l._off - (cam.x - sw / 2) * l.factor
+            let oy = l.y - (cam.y - sh / 2) * l.factor
+            var x0 = ox
+            var x1 = ox + w
+            if l.repeat_x
+                x0 = ox - ((ox / w).floor() + 1) * w + w     // primera copia a la izquierda de 0
+                x0 = x0 - w if x0 > 0 else x0
+                x1 = sw
+            var y0 = oy
+            var y1 = oy + h
+            if l.repeat_y
+                y0 = oy - ((oy / h).floor() + 1) * h + h
+                y0 = y0 - h if y0 > 0 else y0
+                y1 = sh
+            var yy = y0
+            while yy < y1
+                var xx = x0
+                while xx < x1
+                    l.image.draw_scaled(xx, yy, w, h, l.tint)
+                    xx += w
+                    if not l.repeat_x => break
+                yy += h
+                if not l.repeat_y => break
+
+test "seguimiento, zona muerta y límites (sin ventana)"
+    var c = Camera2D(smooth: 1)
+    c.set(0, 0)
+    c.follow(100, 0)
+    c.update(1.0 / 60)
+    assert_eq(c.x, 100.0)
+    c.deadzone(40, 0)
+    c.follow(110, 0)                     // dentro de la zona muerta: no se mueve
+    c.update(1.0 / 60)
+    assert_eq(c.x, 100.0)
+    c.follow(150, 0)                     // se sale 30 px: se mueve 30
+    c.update(1.0 / 60)
+    assert_eq(c.x, 130.0)
+    c.deadzone(0, 0)
+    c._vp = true
+    c._vw = 200
+    c._vh = 100
+    c.limits(0, 0, 1000, 1000)
+    c.follow(-500, -500)
+    c.update(1.0 / 60)
+    assert_eq(c.x, 100.0)                // medio ancho de la vista
+    assert_eq(c.y, 50.0)
+
+test "suavizado igual a cualquier FPS"
+    var a = Camera2D(smooth: 0.2)
+    var b = Camera2D(smooth: 0.2)
+    a.set(0, 0)
+    b.set(0, 0)
+    for i in 0..60
+        a.follow(100, 0)
+        a.update(1.0 / 60)
+    for i in 0..240
+        b.follow(100, 0)
+        b.update(1.0 / 240)
+    assert((a.x - b.x).abs() < 0.01)
+
+test "zoom hacia un punto y transición"
+    var c = Camera2D()
+    c.set(0, 0)
+    c.zoom_to(2, 100, 0, 0.5)
+    for i in 0..60 => c.update(1.0 / 60)
+    assert_eq(c.zoom, 2.0)
+    assert_eq(c.x, 50.0)                 // el punto 100 se queda a la misma distancia en pantalla
+    c.move_to(300, 200, 1)
+    assert(c.busy())
+    for i in 0..70 => c.update(1.0 / 60)
+    assert(not c.busy())
+    assert((c.x - 300).abs() < 0.001)

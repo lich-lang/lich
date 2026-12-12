@@ -43,7 +43,7 @@ GPU, texto y control con el teclado. Funciona sin el Vulkan SDK.
 ## Crear tus propios ejemplos
 
 ```powershell
-lich new mi_juego -t game      # plantillas: app, game, web, desktop, engine, lib
+lich new mi_juego -t game      # plantillas: app, game, platformer, topdown, web, desktop, engine, lib
 cd mi_juego
 lich run
 ```

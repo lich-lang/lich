@@ -1,0 +1,3 @@
+volumen=50 nombre=Lich niveles=[] puntos={} origen=0,0 vidas=3
+volumen=85 nombre=Lich 0.2! niveles=[10, 2] puntos={"ana": 7} origen=4,9 vidas=1
+170

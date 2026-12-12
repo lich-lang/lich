@@ -37,6 +37,10 @@ while game.running()
 Funcionan en cualquier bucle (juegos, servidores, programas de consola) sin
 declarar contadores ni guardar marcas de tiempo.
 
+Con una ventana de `game` abierta usan el **tiempo del juego**: se paran con
+`game.pause(true)` y van más despacio con `game.time_scale(0.5)`. Sin ventana usan
+el reloj real.
+
 ## `in`: ¿está dentro?
 
 ```lich

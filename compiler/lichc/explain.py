@@ -39,7 +39,7 @@ CATALOG = {
               "En esa posición debe ir un valor (número, texto, variable, llamada...) o un tipo.",
               "let x = ", "let x = 10"),
     # ---------------------------------------------------------------- E01xx nombres
-    "E0101": ("Nombre no definido", [r"no está definido", r"tipo desconocido"],
+    "E0101": ("Nombre no definido", [r"no está definido", r"tipo desconocido", r"aún no capturan variables locales"],
               "Usas un nombre que no existe en este punto: puede ser una errata, una variable declarada en "
               "otro bloque, o un módulo que falta importar con `use`.",
               "fn main()\n    let total = 5\n    print(totl)", "fn main()\n    let total = 5\n    print(total)"),
@@ -47,7 +47,7 @@ CATALOG = {
               "El módulo no existe en las rutas de búsqueda (junto al archivo, src/, packages/, std/) o no "
               "contiene ese nombre.",
               "use maths\nfn main()\n    print(maths.sqrt(2))", "use math\nfn main()\n    print(math.sqrt(2))"),
-    "E0103": ("Nombre duplicado", [r"ya está declarado", r"ya existe en", r"repetid"],
+    "E0103": ("Nombre duplicado", [r"ya está declarado", r"ya existe en", r"repetid", r"es a la vez algo declarado"],
               "Dos declaraciones del mismo módulo (o dos campos/variantes) tienen el mismo nombre.",
               "fn f()\n    print(1)\nfn f()\n    print(2)", "fn f()\n    print(1)\nfn g()\n    print(2)"),
     "E0104": ("Falta la función main", [r"no tiene una función 'main'"],
@@ -104,7 +104,7 @@ CATALOG = {
               "Los argumentos con nombre (`nombre: valor`) van después de los posicionales y cada uno una vez.",
               "Punto(x: 1, 2)", "Punto(1, y: 2)"),
     "E0304": ("Llamada inválida", [r"no se puede llamar", r"no es una función", r"es un módulo", r"es un tipo, no un valor",
-                                   r"es un método", r"método estático", r"necesita una instancia"],
+                                   r"es un método", r"método estático", r"necesita una instancia", r"que no tiene constructor"],
               "Sólo se pueden llamar funciones, métodos y tipos (para construir structs).",
               "let n = 5\nn()", "fn n() => 5\nprint(n())"),
     # ---------------------------------------------------------------- E04xx mutabilidad / control
@@ -208,6 +208,10 @@ WARNINGS = {
                                      "nunca se ejecutan."),
     "W0003": ("match incompleto", "El `match` sobre un enum no cubre todas las variantes ni tiene `_`."),
     "W0004": ("Módulo importado sin usar", "Importaste un módulo con `use` que no se usa en el archivo."),
+    "W0005": ("Lista que crece dentro de una función", "Una lista que llega como parámetro es una copia de su "
+              "cabecera (puntero, largo y capacidad): si crece dentro de la función (push, insert...), quien "
+              "llamó no ve los elementos nuevos. Recibe un puntero (`xs: *[int]`) y llama con `&lista`, o "
+              "devuelve la lista con `return`."),
 }
 
 

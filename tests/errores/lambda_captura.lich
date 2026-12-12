@@ -1,0 +1,5 @@
+# espera: las lambdas de Lich aún no capturan variables locales
+fn main()
+    let k = 3
+    let f = fn(x: int) => x * k
+    print(f(2))

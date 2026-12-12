@@ -85,6 +85,8 @@ let mvp = math.Mat4.perspective(1.0, 16.0 / 9, 0.1, 100) * math.Mat4.translate(m
 | `os.run(comando) -> i64` | ejecuta un comando del sistema |
 | `os.platform() -> str` | `"windows"`, `"linux"`, `"macos"`, `"android"`, `"web"` |
 | `os.is_windows() -> bool` | |
+| `os.memory_used() -> i64` | bytes de RAM que usa el programa ahora (`-1` si el sistema no lo dice, p. ej. en macOS) |
+| `os.memory_peak() -> i64` | máximo de RAM que ha usado desde que empezó |
 
 ## time
 
@@ -252,6 +254,34 @@ log.set_file("app.log")
 log.set_level(log.DEBUG)
 ```
 
+Tres formas de lanzar otro programa:
+
+| Función | ¿Espera? | Para qué |
+|---|---|---|
+| `process.run(orden) -> Result` | sí | capturar su salida (`r.output`) y su código (`r.code`) |
+| `process.spawn(exe, args) -> i64` | sí | que use tu consola; devuelve el código de salida |
+| `process.start(exe, args) -> Proc` | **no** | dejarlo en segundo plano mientras tu programa sigue |
+
+Un `Proc` tiene `ok()` (¿se lanzó?), `running()` (¿sigue en marcha?, sin esperar),
+`wait()` (espera y devuelve el código), `kill()` (lo detiene) y `pid`. Con
+`process.start(exe, args, capture: true)` lo que escribe el programa no sale en tu
+consola: `p.read()` devuelve lo nuevo sin esperar (para enseñar su progreso) y
+`p.output()` todo lo escrito (completo tras `wait()`):
+
+```lich
+use process
+use os
+
+fn main()
+    let exe = "cmd" if os.is_windows() else "sh"
+    let args = ["/c", "ping -n 2 127.0.0.1 >nul"] if os.is_windows() else ["-c", "sleep 1"]
+    let p = process.start(exe, args)
+    if not p.ok() => panic("no se pudo lanzar $exe")
+    var vueltas = 0
+    while p.running() => vueltas += 1      # tu programa sigue trabajando
+    print("terminó con el código {p.wait()} (pid {p.pid})")
+```
+
 ## csv
 
 `csv.parse(texto)` → `[[str]]` (admite comillas y comas dentro de campos);
@@ -283,6 +313,18 @@ Además de lo anterior: `is_dir`, `size`, `modified`, `rename`, `copy`,
 | `image` | PNG e iconos: cargar, crear, recortar, escalar, guardar | [Texto e imágenes](43-texto-e-imagenes.md) |
 | `spirv` | construir shaders de GPU desde Lich | [Texto e imágenes](43-texto-e-imagenes.md) |
 | `zip` | crear archivos .zip (`zip.Writer`: `add`, `add_file`, `add_dir`, `save`) | — |
-| `process` | `process.run(orden)` con salida y código; `process.spawn(exe, args)` | — |
+| `process` | `process.run(orden)` con salida y código; `process.spawn(exe, args)`; `process.start(exe, args)` sin esperar | — |
+| `audio` | grupos de volumen, música OGG/WAV en streaming, fundidos, bucles, tono, sonido posicional | [Juegos](13-framework-juegos.md#sonido-completo-audio) |
+| `input` | controles por acciones, ejes, varios mandos, remapeo guardado | [Juegos](13-framework-juegos.md#controles-por-acciones-input) |
+| `save` | partidas en ranuras, con versión, escritura segura y recuperación | [Juegos](13-framework-juegos.md#partidas-guardadas-save) |
+| `res` | caché de recursos, carga en segundo plano y recarga en caliente | [Juegos](13-framework-juegos.md#recursos-res) |
+| `loc` | textos en varios idiomas con parámetros y plurales | [Juegos](13-framework-juegos.md#idiomas-loc) |
+| `nav` | A* con costes, línea de visión y campo de visión en rejillas | [Juegos](13-framework-juegos.md#navegación-nav) |
+| `camera` | cámara 2D completa (suavizado, zona muerta, anticipación, límites, zoom a un punto, temblor, transiciones, pantalla dividida) y parallax | [Juegos](13-framework-juegos.md#cámara-completa-camera) |
+| `anim` | animaciones fluidas: estados, fundidos, eventos por fotograma, estiramiento, Aseprite | [Juegos](13-framework-juegos.md#animaciones-fluidas-anim) |
+| `seq` | secuencias de valores, esperas y llamadas | [Juegos](13-framework-juegos.md#secuencias-seq) |
+| `light` | luces 2D con sombras de paredes: `light.Layer(ambient)`, `add`, `wall`, `move`, `camera`, `draw` | [Juegos](13-framework-juegos.md#luces-2d-light) |
+| `pool` | casillas reutilizables para balas y partículas: `pool.Pool(500)`, `spawn()`, `release(i)`, `alive()`, `count()` | [Juegos](13-framework-juegos.md#sin-reservar-memoria-en-el-bucle) |
+| `profile` | perfilador: `profile.zone("fisica")` … `.end()`, `profile.frame()`, `profile.report()`, `ms`, `p99_ms`, `calls` | [Rendimiento](19-rendimiento.md#perfilador-integrado-profile) |
 
 `path.join` usa el separador del sistema en toda la ruta (en Windows, `\`).

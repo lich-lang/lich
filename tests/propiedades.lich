@@ -1,0 +1,34 @@
+// Operar directamente sobre el resultado de una propiedad calculada (prop).
+// Antes generaba C inválido ("lvalue required as unary '&' operand").
+struct V
+    x: f64
+    y: f64
+    prop largo -> f64 => (self.x * self.x + self.y * self.y).sqrt()
+    prop mitad -> V => V(self.x / 2, self.y / 2)
+    prop partes -> [f64] => [self.x, self.y]
+    fn escala(self, k: f64) -> V => V(self.x * k, self.y * k)
+    op +(self, o: V) -> V => V(self.x + o.x, self.y + o.y)
+
+class Nodo
+    valor: int
+    siguiente: Nodo = nil
+    prop despues -> Nodo => self.siguiente
+
+class Ent
+    pos: V
+    prop p -> V => self.pos
+
+fn main()
+    let a = V(6, 8)
+    print(a.mitad.escala(2).largo)       // método sobre el resultado de una prop
+    print(a.partes[0] + a.partes[1])     // índice sobre una lista devuelta por una prop
+    print(a.partes.len)
+    print(a.mitad + a)                   // operador con una prop a la izquierda
+    print((a.mitad + a.mitad).x)
+    let e = Ent(a)
+    print(e.p.mitad.largo + e.p.largo)
+    print(e.p.partes[1])
+    let n = Nodo(1, Nodo(2))
+    n.despues.valor = 20                 // una prop que devuelve un objeto: se modifica el objeto
+    print(n.siguiente.valor)
+    for x in a.mitad.partes => print(x)

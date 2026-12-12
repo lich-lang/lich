@@ -8,6 +8,15 @@ extern fn lich_proc_output(cmd: str, code: *i64) -> str
 extern fn lich_proc_pid() -> i64
 extern fn lich_os_run(cmd: str) -> i64
 extern fn lich_proc_spawn(exe: str, args: [str]) -> i64
+extern fn lich_proc_start(exe: str, args: [str]) -> i64
+extern fn lich_proc_start2(exe: str, args: [str], capture: bool) -> i64
+extern fn lich_proc_read(id: i64) -> str
+extern fn lich_proc_captured(id: i64) -> str
+extern fn lich_proc_running(id: i64) -> bool
+extern fn lich_proc_wait(id: i64) -> i64
+extern fn lich_proc_kill(id: i64) -> bool
+extern fn lich_proc_os_pid(id: i64) -> i64
+use os
 
 struct Result
     code: i64
@@ -29,6 +38,92 @@ fn exec(cmd: str) -> i64 => lich_os_run(cmd)
 fn pid() -> i64 => lich_proc_pid()
 
 ## Lanza un programa con sus argumentos (sin pasar por la shell: los espacios y comillas
-## de los argumentos llegan tal cual), compartiendo la consola. Devuelve su código de
-## salida, o -1 si no se pudo lanzar.
+## de los argumentos llegan tal cual), compartiendo la consola, y **espera** a que
+## termine. Devuelve su código de salida, o -1 si no se pudo lanzar. Para no esperar,
+## usa process.start.
 fn spawn(exe: str, args: [str]) -> i64 => lich_proc_spawn(exe, args)
+
+## Un programa lanzado con process.start que sigue (o siguió) su curso en segundo plano.
+struct Proc
+    id: i64
+
+    ## ¿Se pudo lanzar?
+    fn ok(self) -> bool => self.id > 0
+    ## ¿Sigue en marcha? No espera: sirve para mirarlo en cada fotograma.
+    fn running(self) -> bool => lich_proc_running(self.id)
+    ## Espera a que termine y devuelve su código de salida (-1 si no se pudo lanzar).
+    ## Si ya terminó, devuelve el código al momento; se puede llamar varias veces.
+    fn wait(self) -> i64 => lich_proc_wait(self.id)
+    ## Lo detiene a la fuerza. Devuelve false si ya había terminado o no se pudo.
+    fn kill(self) -> bool => lich_proc_kill(self.id)
+    ## Con capture: true, lo nuevo que ha escrito el programa desde la última vez (sin
+    ## esperar). Sirve para enseñar su progreso mientras trabaja.
+    fn read(self) -> str => lich_proc_read(self.id)
+    ## Con capture: true, todo lo que ha escrito (salida y errores). Tras wait(), completo.
+    fn output(self) -> str => lich_proc_captured(self.id)
+    ## Identificador del proceso en el sistema (0 si no se pudo lanzar).
+    prop pid -> i64 => lich_proc_os_pid(self.id)
+
+## Lanza un programa con sus argumentos **sin esperar** a que termine (como spawn, pero
+## en segundo plano). Comprueba si se lanzó con .ok():
+##
+##     let p = process.start("ffmpeg", ["-i", "a.mp4", "b.webm"])
+##     if not p.ok() => panic("no encuentro ffmpeg")
+##     while p.running()
+##         dibujar_barra_de_carga()
+##     print("terminó con el código {p.wait()}")
+##
+## Con capture: true, lo que escribe (salida y errores) no sale en tu consola: lo lees
+## con p.read() (lo nuevo, sin esperar) o p.output() (todo).
+fn start(exe: str, args: [str], capture: bool = false) -> Proc => Proc(lich_proc_start2(exe, args, capture))
+
+test "start no bloquea"
+    var p: Proc
+    if os.is_windows()
+        p = start("cmd", ["/c", "ping -n 2 127.0.0.1 >nul & exit 3"])
+    else
+        p = start("sh", ["-c", "sleep 1; exit 3"])
+    assert(p.ok())
+    assert(p.pid > 0)
+    assert(p.running())
+    assert_eq(p.wait(), 3)
+    assert(not p.running())
+    assert_eq(p.wait(), 3)
+    assert(not p.kill())
+
+test "start y kill"
+    var p: Proc
+    if os.is_windows()
+        p = start("cmd", ["/c", "ping -n 30 127.0.0.1 >nul"])
+    else
+        p = start("sh", ["-c", "sleep 30"])
+    assert(p.running())
+    assert(p.kill())
+    assert(not p.running())
+
+test "start con captura de la salida"
+    var p: Proc
+    if os.is_windows()
+        p = start("cmd", ["/c", "echo uno& echo dos& exit 4"], capture: true)
+    else
+        p = start("sh", ["-c", "echo uno; echo dos; exit 4"], capture: true)
+    assert_eq(p.wait(), 4)
+    let out = p.output().replace("\r\n", "\n")
+    assert(out.contains("uno\ndos"))
+    assert_eq(p.read().replace("\r\n", "\n"), out)    // read devuelve lo no leído aún
+    assert_eq(p.read(), "")
+
+test "start con captura: mucha salida no bloquea"
+    var p: Proc
+    if os.is_windows()
+        p = start("cmd", ["/c", "for /L %i in (1,1,3000) do @echo linea numero %i de prueba"], capture: true)
+    else
+        p = start("sh", ["-c", r"i=1; while [ $i -le 3000 ]; do echo linea numero $i de prueba; i=$((i+1)); done"], capture: true)
+    assert_eq(p.wait(), 0)
+    assert_eq(p.output().lines().len, 3000)
+
+test "start de un programa que no existe"
+    let p = start("programa_que_no_existe_lich", [])
+    assert(not p.ok())
+    assert(not p.running())
+    assert_eq(p.wait(), -1)

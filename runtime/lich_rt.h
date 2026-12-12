@@ -61,6 +61,7 @@ void lich_assert(bool ok, const char* expr, const char* file, int line);
 void* lich_alloc(int64_t size);                 /* memoria a cero */
 void* lich_dup(const void* src, int64_t size);
 void  lich_free(void* p);
+int64_t lich_allocations(void);          /* reservas del montón desde el inicio */
 
 /* ---- arena temporal (textos intermedios) ------------------------------- */
 void*   lich_temp_alloc(int64_t n);
@@ -229,6 +230,10 @@ static inline double lich_clamp_f(double v, double a, double b) { return v < a ?
 /* ---- sistema: tiempo, azar, archivos, SO, consola ------------------------- */
 double  lich_time_now(void);
 int64_t lich_time_unix(void);
+/* Reloj de every/after: el real, o el del juego si hay una ventana de game abierta
+ * (que se para en pausa y va más despacio en cámara lenta). */
+extern double (*lich_clock_hook)(void);
+static inline double lich_clock(void) { return lich_clock_hook ? lich_clock_hook() : lich_time_now(); }
 void    lich_time_sleep(int64_t ms);
 void    lich_rand_seed(uint64_t s);
 uint64_t lich_rand_u64(void);
@@ -254,7 +259,34 @@ bool lich_cli_bool(int64_t i);
 lich_list lich_cli_rest(void);
 lich_str lich_os_exe_path(void);
 bool    lich_os_set_env(lich_str name, lich_str value);
+int64_t lich_os_memory_used(void);
+bool    lich_fs_write_sync(lich_str path, lich_str data);
+lich_str lich_os_ui_lang(void);
+int64_t lich_os_memory_peak(void);
 int64_t lich_proc_spawn(lich_str exe, lich_list args);
+int64_t lich_proc_start(lich_str exe, lich_list args);
+int64_t lich_proc_start2(lich_str exe, lich_list args, bool capture);
+lich_str lich_proc_read(int64_t id);
+lich_str lich_proc_captured(int64_t id);
+bool    lich_proc_running(int64_t id);
+int64_t lich_proc_wait(int64_t id);
+bool    lich_proc_kill(int64_t id);
+int64_t lich_proc_os_pid(int64_t id);
+int64_t lich_prof_id(lich_str name);
+void    lich_prof_add(int64_t id, double secs);
+void    lich_prof_frame(void);
+void    lich_prof_reset(void);
+int64_t lich_prof_count(void);
+int64_t lich_prof_frames(void);
+lich_str lich_prof_name(int64_t i);
+double  lich_prof_avg(int64_t i);
+double  lich_prof_p99(int64_t i);
+double  lich_prof_last(int64_t i);
+double  lich_prof_calls(int64_t i);
+double  lich_prof_total(int64_t i);
+int64_t lich_prof_total_calls(int64_t i);
+double  lich_prof_frame_avg(void);
+double  lich_prof_frame_p99(void);
 lich_str lich_io_read_line(void);
 lich_str lich_io_read_all(void);
 void    lich_io_flush(void);

@@ -1,0 +1,151 @@
+## light — luces 2D con sombras: la escena se oscurece salvo donde llega la luz, y las
+## paredes proyectan sombra.
+##
+##     use light
+##     var luz = light.Layer(ambient: 0x202040FF)     // color de lo que no ilumina nada
+##     luz.add(300, 200, 160, game.YELLOW)            // x, y, radio, color
+##     luz.wall(400, 150, 40, 120)                    // rectángulo que tapa la luz
+##     // en el bucle, después de dibujar la escena (y fuera de game.camera_begin):
+##     luz.draw()
+##
+## Si el mundo usa cámara, dile a la capa la misma: luz.camera(x, y, zoom). Las luces y
+## las paredes se pueden mover cambiando luz.lights[i] y luz.walls[i] cada fotograma.
+
+use game
+
+## Una luz: posición, radio de alcance y color.
+struct Light
+    x: f64
+    y: f64
+    radius: f64
+    color: u32
+    on: bool = true
+
+## Un obstáculo rectangular que bloquea la luz.
+struct Wall
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+
+class Layer
+    ## Color de la oscuridad (lo que se ve sin luz): negro = nada, gris = penumbra.
+    ambient: u32 = 0x202030FF
+    lights: [Light]
+    walls: [Wall]
+    _mapa: game.Canvas = nil
+    _una: game.Canvas = nil
+    _cam: bool = false
+    _cx: f64 = 0
+    _cy: f64 = 0
+    _zoom: f64 = 1
+
+    ## Añade una luz y devuelve su posición en `lights` (para moverla después).
+    fn add(self, x: f64, y: f64, radius: f64, color: u32 = game.WHITE) -> i64
+        requires radius > 0, "light.add: el radio de la luz debe ser mayor que 0"
+        self.lights.push(Light(x, y, radius, color))
+        return self.lights.len - 1
+
+    ## Añade un obstáculo que proyecta sombra y devuelve su posición en `walls`.
+    fn wall(self, x: f64, y: f64, w: f64, h: f64) -> i64
+        self.walls.push(Wall(x, y, w, h))
+        return self.walls.len - 1
+
+    ## Mueve una luz.
+    fn move(self, i: i64, x: f64, y: f64)
+        self.lights[i].x = x
+        self.lights[i].y = y
+
+    ## Quita todas las luces y paredes.
+    fn clear(self)
+        self.lights.clear()
+        self.walls.clear()
+
+    ## Usa la misma cámara que el mundo (la de game.camera_begin).
+    fn camera(self, x: f64, y: f64, zoom: f64 = 1)
+        self._cam = true
+        self._cx = x
+        self._cy = y
+        self._zoom = zoom
+
+    fn _lienzos(self)
+        let w = game.width()
+        let h = game.height()
+        if self._mapa == nil or self._mapa.w != w or self._mapa.h != h
+            self._mapa = game.Canvas(w, h)
+            self._una = game.Canvas(w, h)
+            if not self._mapa.ok() => panic("light: no se pudo crear el mapa de luz (¿está abierta la ventana? ¿la tarjeta admite lienzos?)")
+
+    fn _sombra(self, l: Light, a_x: f64, a_y: f64, b_x: f64, b_y: f64)
+        // el lado (a, b) de una pared, alargado en dirección contraria a la luz
+        let lejos = l.radius * 4
+        let da = math_len(a_x - l.x, a_y - l.y)
+        let db = math_len(b_x - l.x, b_y - l.y)
+        if da < 0.001 or db < 0.001 => return
+        let pax = a_x + (a_x - l.x) / da * lejos
+        let pay = a_y + (a_y - l.y) / da * lejos
+        let pbx = b_x + (b_x - l.x) / db * lejos
+        let pby = b_y + (b_y - l.y) / db * lejos
+        game.polygon([a_x, a_y, b_x, b_y, pbx, pby, pax, pay], game.BLACK)
+
+    fn _toca_pared(self, l: Light) -> bool
+        for w in self.walls
+            if w.x < l.x + l.radius and w.x + w.w > l.x - l.radius and w.y < l.y + l.radius and w.y + w.h > l.y - l.radius
+                return true
+        return false
+
+    ## Dibuja la luz sobre lo que ya hay en pantalla. Llámalo después de dibujar la
+    ## escena y fuera de la cámara.
+    ##
+    ## Las luces que no se ven no cuestan nada, y las que no tocan ninguna pared se suman
+    ## todas de una vez; sólo las que proyectan sombra necesitan un paso propio.
+    fn draw(self)
+        self._lienzos()
+        self._mapa.begin()
+        game.clear(self.ambient)
+        if self._cam => game.camera_begin(self._cx, self._cy, self._zoom)
+        // 1) luces sin paredes cerca: directamente al mapa, sumando
+        game.blend(game.BLEND_ADD)
+        for l in self.lights
+            if not l.on or not game.visible(l.x - l.radius, l.y - l.radius, l.radius * 2, l.radius * 2) => continue
+            if self._toca_pared(l) => continue
+            game.radial_gradient(l.x, l.y, l.radius, l.color, 0x000000FF)
+        game.blend(game.BLEND_NORMAL)
+        if self._cam => game.camera_end()
+        // 2) luces con sombras: cada una en su lienzo, con las sombras, y luego se suma
+        for l in self.lights
+            if not l.on or not self._toca_pared(l) => continue
+            if self._cam => game.camera_begin(self._cx, self._cy, self._zoom)
+            let se_ve = game.visible(l.x - l.radius, l.y - l.radius, l.radius * 2, l.radius * 2)
+            if self._cam => game.camera_end()
+            if not se_ve => continue
+            self._una.begin()
+            game.clear(game.BLACK)
+            if self._cam => game.camera_begin(self._cx, self._cy, self._zoom)
+            game.radial_gradient(l.x, l.y, l.radius, l.color, 0x000000FF)
+            for wl in self.walls
+                self._sombra(l, wl.x, wl.y, wl.x + wl.w, wl.y)
+                self._sombra(l, wl.x + wl.w, wl.y, wl.x + wl.w, wl.y + wl.h)
+                self._sombra(l, wl.x + wl.w, wl.y + wl.h, wl.x, wl.y + wl.h)
+                self._sombra(l, wl.x, wl.y + wl.h, wl.x, wl.y)
+            if self._cam => game.camera_end()
+            self._una.end()
+            game.blend(game.BLEND_ADD)
+            self._una.draw(0, 0)
+            game.blend(game.BLEND_NORMAL)
+        self._mapa.end()
+        game.blend(game.BLEND_MULTIPLY)
+        self._mapa.draw(0, 0)
+        game.blend(game.BLEND_NORMAL)
+
+fn math_len(x: f64, y: f64) -> f64 => (x * x + y * y).sqrt()
+
+test "luces y paredes (sin ventana)"
+    var l = Layer(ambient: 0x101010FF)
+    let i = l.add(10, 20, 100, game.YELLOW)
+    assert_eq(i, 0)
+    l.move(i, 50, 60)
+    assert_eq(l.lights[0].x, 50.0)
+    assert_eq(l.wall(0, 0, 10, 10), 0)
+    l.clear()
+    assert_eq(l.lights.len, 0)

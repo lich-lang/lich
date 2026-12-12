@@ -1,0 +1,262 @@
+## nav — navegación en rejillas: caminos más cortos (A*), campo de visión y línea de visión.
+##
+##     use nav
+##     var rejilla = nav.Grid(40, 30)
+##     rejilla.set_blocked(10, 5, true)
+##     let camino = rejilla.find(1, 1, 30, 20)        // [x0, y0, x1, y1, ...]; vacío si no hay
+##     let vistas = rejilla.fov(5, 5, 8)              // índices (y * w + x) de las casillas visibles
+##
+## Con un mapa de Tiled: nav.from_tilemap(mapa, "paredes"). Con un tilemap de texto:
+## nav.from_text_map(mapa, '#').
+
+use tilemap
+
+class Grid
+    w: i64
+    h: i64
+    blocked: [bool]
+    ## Coste de pisar cada casilla (1 normal; 3 = barro, el camino lo evitará si puede).
+    cost: [f64]
+    // listas de trabajo del A* (se reutilizan; la "generación" evita borrarlas cada vez)
+    _g: [f64]
+    _from: [i64]
+    _gen: [i64]
+    _closed: [i64]
+    _turno: i64 = 0
+    _heap_f: [f64]
+    _heap_n: [i64]
+
+    init(w: i64, h: i64)
+        requires w > 0 and h > 0, "nav.Grid: el ancho y el alto deben ser mayores que 0"
+        self.w = w
+        self.h = h
+        for i in 0..(w * h)
+            self.blocked.push(false)
+            self.cost.push(1)
+            self._g.push(0)
+            self._from.push(-1)
+            self._gen.push(0)
+            self._closed.push(0)
+
+    fn inside(self, x: i64, y: i64) -> bool => x >= 0 and y >= 0 and x < self.w and y < self.h
+    fn is_blocked(self, x: i64, y: i64) -> bool => not self.inside(x, y) or self.blocked[y * self.w + x]
+    fn set_blocked(self, x: i64, y: i64, b: bool)
+        if self.inside(x, y) => self.blocked[y * self.w + x] = b
+    fn set_cost(self, x: i64, y: i64, c: f64)
+        requires c > 0, "nav.set_cost: el coste debe ser mayor que 0"
+        if self.inside(x, y) => self.cost[y * self.w + x] = c
+
+    fn _push(self, f: f64, n: i64)
+        self._heap_f.push(f)
+        self._heap_n.push(n)
+        var i = self._heap_f.len - 1
+        while i > 0
+            let p = (i - 1) / 2
+            if self._heap_f[p] <= self._heap_f[i] => break
+            swap self._heap_f[p], self._heap_f[i]
+            swap self._heap_n[p], self._heap_n[i]
+            i = p
+
+    fn _pop(self) -> i64
+        let top = self._heap_n[0]
+        let ult = self._heap_f.len - 1
+        self._heap_f[0] = self._heap_f[ult]
+        self._heap_n[0] = self._heap_n[ult]
+        self._heap_f.pop()
+        self._heap_n.pop()
+        var i = 0
+        let n = self._heap_f.len
+        loop
+            let l = i * 2 + 1
+            let r = l + 1
+            var m = i
+            if l < n and self._heap_f[l] < self._heap_f[m] => m = l
+            if r < n and self._heap_f[r] < self._heap_f[m] => m = r
+            if m == i => break
+            swap self._heap_f[m], self._heap_f[i]
+            swap self._heap_n[m], self._heap_n[i]
+            i = m
+        return top
+
+    ## Camino más corto de (x0, y0) a (x1, y1): lista [x, y, x, y, ...] desde el origen
+    ## hasta el destino, o vacía si no se puede llegar. diagonal: también en diagonal (sin
+    ## cortar esquinas de paredes).
+    fn find(self, x0: i64, y0: i64, x1: i64, y1: i64, diagonal: bool = true) -> [i64]
+        var out: [i64] = []
+        if self.is_blocked(x0, y0) or self.is_blocked(x1, y1) => return out
+        self._turno += 1
+        let turno = self._turno
+        self._heap_f.clear()
+        self._heap_n.clear()
+        let ini = y0 * self.w + x0
+        let fin = y1 * self.w + x1
+        self._gen[ini] = turno
+        self._g[ini] = 0
+        self._from[ini] = -1
+        self._push(_heur(x0, y0, x1, y1, diagonal), ini)
+        let dxs = [1, -1, 0, 0, 1, 1, -1, -1]
+        let dys = [0, 0, 1, -1, 1, -1, 1, -1]
+        let vecinas = 8 if diagonal else 4
+        var hallado = false
+        while self._heap_f.len > 0
+            let n = self._pop()
+            if self._closed[n] == turno => continue
+            self._closed[n] = turno
+            if n == fin
+                hallado = true
+                break
+            let cx = n % self.w
+            let cy = n / self.w
+            for k in 0..vecinas
+                let nx = cx + dxs[k]
+                let ny = cy + dys[k]
+                if self.is_blocked(nx, ny) => continue
+                if k >= 4 and (self.is_blocked(cx + dxs[k], cy) or self.is_blocked(cx, cy + dys[k])) => continue   # sin cortar esquinas
+                let m = ny * self.w + nx
+                if self._closed[m] == turno => continue
+                let paso = (1.41421356 if k >= 4 else 1.0) * self.cost[m]
+                let g = self._g[n] + paso
+                if self._gen[m] != turno or g < self._g[m]
+                    self._gen[m] = turno
+                    self._g[m] = g
+                    self._from[m] = n
+                    self._push(g + _heur(nx, ny, x1, y1, diagonal), m)
+        if not hallado => return out
+        var rev: [i64] = []
+        var c = fin
+        while c >= 0
+            rev.push(c)
+            c = self._from[c] if c != ini else -1
+        var i = rev.len - 1
+        while i >= 0
+            out.push(rev[i] % self.w)
+            out.push(rev[i] / self.w)
+            i -= 1
+        return out
+
+    ## ¿Se ve (x1, y1) desde (x0, y0)? (ninguna casilla bloqueada en la línea entre ambas)
+    fn line_of_sight(self, x0: i64, y0: i64, x1: i64, y1: i64) -> bool
+        var x = x0
+        var y = y0
+        let dx = (x1 - x0).abs()
+        let dy = -(y1 - y0).abs()
+        let sx = 1 if x0 < x1 else -1
+        let sy = 1 if y0 < y1 else -1
+        var err = dx + dy
+        loop
+            if (x != x0 or y != y0) and (x != x1 or y != y1) and self.is_blocked(x, y) => return false
+            if x == x1 and y == y1 => return true
+            let e2 = 2 * err
+            if e2 >= dy
+                err += dy
+                x += sx
+            if e2 <= dx
+                err += dx
+                y += sy
+
+    ## Casillas visibles desde (x, y) hasta `radius` casillas (sombras por casillas, en 8
+    ## octantes). Devuelve índices y * w + x; las paredes visibles también se incluyen.
+    fn fov(self, x: i64, y: i64, radius: i64) -> [i64]
+        var out: [i64] = []
+        if not self.inside(x, y) => return out
+        out.push(y * self.w + x)
+        let mult = [1, 0, 0, -1, -1, 0, 0, 1,  0, 1, -1, 0, 0, -1, 1, 0,  0, 1, 1, 0, 0, -1, -1, 0,  1, 0, 0, 1, -1, 0, 0, -1]
+        for oct in 0..8
+            self._cast(x, y, 1, 1.0, 0.0, radius, mult[oct], mult[8 + oct], mult[16 + oct], mult[24 + oct], &out)
+        // quitar repetidas (las diagonales salen en dos octantes)
+        out.sort()
+        var unico: [i64] = []
+        for v in out
+            if unico.len == 0 or unico.last() != v => unico.push(v)
+        return unico
+
+    fn _cast(self, cx: i64, cy: i64, fila: i64, inicio_in: f64, fin: f64, radio: i64, xx: i64, xy: i64, yx: i64, yy: i64, out: *[i64])
+        var inicio = inicio_in
+        if inicio < fin => return
+        var nuevo = 0.0
+        for j in fila..=radio
+            var dx = -j - 1
+            let dy = -j
+            var bloqueado = false
+            while dx <= 0
+                dx += 1
+                let mx = cx + dx * xx + dy * xy
+                let my = cy + dx * yx + dy * yy
+                let lpend = (dx as f64 - 0.5) / (dy as f64 + 0.5)
+                let rpend = (dx as f64 + 0.5) / (dy as f64 - 0.5)
+                if inicio < rpend => continue
+                if fin > lpend => break
+                if dx * dx + dy * dy <= radio * radio and self.inside(mx, my) => out.push(my * self.w + mx)
+                if bloqueado
+                    if self.is_blocked(mx, my)
+                        nuevo = rpend
+                        continue
+                    bloqueado = false
+                    inicio = nuevo
+                elif self.is_blocked(mx, my) and j < radio
+                    bloqueado = true
+                    self._cast(cx, cy, j + 1, inicio, lpend, radio, xx, xy, yx, yy, out)
+                    nuevo = rpend
+            if bloqueado => break
+
+fn _heur(x0: i64, y0: i64, x1: i64, y1: i64, diagonal: bool) -> f64
+    let dx = (x1 - x0).abs() as f64
+    let dy = (y1 - y0).abs() as f64
+    if not diagonal => return dx + dy
+    return max(dx, dy) + 0.41421356 * min(dx, dy)
+
+## Rejilla desde una lista de casillas (distinto de 0 = bloqueada).
+fn from_cells(cells: [i64], w: i64, h: i64) -> Grid
+    requires cells.len >= w * h, "nav.from_cells: hay menos casillas que w * h"
+    var g = Grid(w, h)
+    for i in 0..(w * h) => g.blocked[i] = cells[i] != 0
+    return g
+
+## Rejilla desde una capa de un mapa de Tiled (casilla no vacía = bloqueada).
+fn from_tilemap(m: tilemap.TiledMap, layer: str) -> Grid
+    let l = m.layers[m.layer_index(layer)] if m.layer_index(layer) >= 0 else nil
+    if l == nil => panic("nav.from_tilemap: el mapa no tiene la capa '$layer'")
+    return from_cells(m.solid_cells(layer), l.w, l.h)
+
+## Rejilla desde un tilemap de texto (las casillas con el carácter `solid` bloquean).
+fn from_text_map(m: tilemap.Map, solid: u8 = '#') -> Grid
+    var g = Grid(m.w, m.h)
+    for i in 0..(m.w * m.h) => g.blocked[i] = m.cells[i] == solid
+    return g
+
+test "A*: camino, paredes, diagonales y sin camino"
+    var g = Grid(10, 10)
+    for y in 0..9 => g.set_blocked(5, y, true)        // pared con hueco abajo
+    let c = g.find(0, 0, 9, 0)
+    assert(c.len > 0)
+    assert_eq(c[0], 0)
+    assert_eq(c[c.len - 2], 9)
+    var pasa_hueco = false
+    for i in 0..(c.len / 2)
+        assert(not g.is_blocked(c[i * 2], c[i * 2 + 1]))
+        if c[i * 2] == 5 => pasa_hueco = c[i * 2 + 1] == 9
+    assert(pasa_hueco)
+    g.set_blocked(5, 9, true)
+    assert_eq(g.find(0, 0, 9, 0).len, 0)
+    let recto = Grid(5, 5).find(0, 0, 4, 4)
+    assert_eq(recto.len, 10)                          // 5 casillas en diagonal
+
+test "A*: evita casillas caras"
+    var g = Grid(5, 3)
+    for x in 1..4 => g.set_cost(x, 1, 10)             // barro en el medio
+    let c = g.find(0, 1, 4, 1, diagonal: false)
+    var pisa_barro = false
+    for i in 0..(c.len / 2)
+        if c[i * 2 + 1] == 1 and c[i * 2] >= 1 and c[i * 2] <= 3 => pisa_barro = true
+    assert(not pisa_barro)
+
+test "línea y campo de visión"
+    var g = Grid(11, 11)
+    g.set_blocked(5, 3, true)
+    assert(not g.line_of_sight(5, 5, 5, 0))
+    assert(g.line_of_sight(5, 5, 0, 5))
+    let v = g.fov(5, 5, 4)
+    assert(5 * 11 + 5 in v)                           // la propia casilla (5, 5)
+    assert(5 * 0 + 3 * 11 + 5 in v)                   // la pared se ve
+    assert(not (1 * 11 + 5 in v))                     // lo de detrás, no
+    assert(5 * 11 + 9 in v)                           // a 4 casillas a la derecha, sí

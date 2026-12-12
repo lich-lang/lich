@@ -122,3 +122,25 @@ type Id = i64
 type Callback = fn(i32) -> bool
 type Tablero = [[u8]]
 ```
+
+Un alias de un struct, una clase, una lista o un mapa sirve también para **crear
+valores**, igual que el tipo original:
+
+```lich
+struct Punto
+    x: int
+    y: int
+
+type Pos = Punto
+type Puntos = [int]
+type Edades = {str: int}
+
+fn main()
+    let p = Pos(1, 2)                  # igual que Punto(1, 2)
+    let ps = Puntos(1, 2, 3)           # igual que [1, 2, 3]
+    let e = Edades("ana" => 30)        # igual que {"ana": 30}
+    print(p, ps, e)
+```
+
+Un alias de un número o de `str` no tiene constructor: para convertir usa `as`
+(`5 as Id`).

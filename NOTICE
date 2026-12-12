@@ -49,6 +49,9 @@ COMPONENTES DE TERCEROS
     de tree-sitter-python (MIT, (c) Max Brunsfeld y colaboradores).
   * editors/tree-sitter-lich/src/tree_sitter/*.h y src/parser.c los genera
     tree-sitter (MIT, (c) Max Brunsfeld y colaboradores).
+  * runtime/stb_vorbis.c es el decodificador de OGG Vorbis de Sean Barrett,
+    v1.25 (https://github.com/nothings/stb), de dominio público (Unlicense)
+    o MIT, a elegir. Lo usa el módulo `audio` en Windows para leer .ogg.
   * Las tablas de deflate de runtime/lich_png.h siguen la especificación
     pública RFC 1951; no contienen código de terceros.
   * Las bibliotecas que Lich carga en tiempo de ejecución si están

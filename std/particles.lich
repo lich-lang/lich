@@ -65,3 +65,236 @@ struct System
 
     fn count(self) -> i64 => self.items.len
     fn clear(self) => self.items.clear()
+
+# ======================================================================== emisores
+## Cómo son las partículas de un Emitter. Empieza con un preset (fire, smoke, sparks,
+## rain, explosion, magic, snow) y cambia lo que quieras:
+##
+##     var cfg = particles.fire()
+##     cfg.rate = 120
+##     cfg.colors = [game.WHITE, game.YELLOW, game.ORANGE, game.fade(game.RED, 0)]
+##     var fuego = particles.Emitter(400, 500, cfg)
+struct Config
+    ## Partículas por segundo mientras está activo (0 = sólo con burst).
+    rate: f64 = 30
+    ## Vida en segundos, y cuánto varía al azar (0.3 = ±30 %).
+    life: f64 = 1
+    life_var: f64 = 0.3
+    ## Velocidad inicial (px/s), su variación, dirección (grados: 0 derecha, -90 arriba) y apertura.
+    speed: f64 = 100
+    speed_var: f64 = 0.3
+    angle: f64 = -90
+    spread: f64 = 360
+    ## Gravedad (px/s²) y rozamiento con el aire (0 = ninguno, 3 = mucho).
+    gravity: f64 = 0
+    gravity_x: f64 = 0
+    drag: f64 = 0
+    ## Colores a lo largo de la vida (del nacimiento a la muerte, repartidos por igual).
+    colors: [u32] = []
+    ## Tamaños (radio en px) a lo largo de la vida.
+    sizes: [f64] = []
+    ## Giro inicial al azar y velocidad de giro (grados/s), para imágenes y cuadrados.
+    spin: f64 = 0
+    ## Estela: > 0 dibuja cada partícula como una raya de su velocidad por esos segundos
+    ## (lluvia, chispas rápidas).
+    streak: f64 = 0
+    ## Imagen de cada partícula (si no, círculos; square: true para cuadrados).
+    image: game.Image = game.Image(0, 0, 0)
+    square: bool = false
+    ## Modo de mezcla (game.BLEND_ADD hace que brillen al juntarse: fuego, magia).
+    blend: i64 = 0
+    ## Zona de nacimiento alrededor del emisor (ancho x alto), para lluvia o nieve.
+    area_w: f64 = 0
+    area_h: f64 = 0
+    ## Colisión opcional: un suelo a esa altura y/o una función que dice si un punto es
+    ## sólido (p. ej. fn(x, y) => mapa.solid_at(x, y)). bounce: 0 se paran, 1 rebotan del todo.
+    floor_y: f64 = 1e18
+    solid: fn(f64, f64) -> bool = nil
+    bounce: f64 = 0.3
+    ## Máximo de partículas vivas de este emisor.
+    max: i64 = 3000
+
+struct Bit
+    x: f32
+    y: f32
+    vx: f32
+    vy: f32
+    vida: f32
+    vida_max: f32
+    rot: f32
+    rot_v: f32
+    rnd: f32
+
+class Emitter
+    x: f64
+    y: f64
+    config: Config
+    ## Si es false deja de echar partículas (las que hay siguen hasta morir).
+    active: bool = true
+    items: [Bit]
+    _acc: f64 = 0
+
+    init(x: f64, y: f64, config: Config = fire())
+        self.x = x
+        self.y = y
+        self.config = config
+        self.items.reserve(min(config.max, 4096))
+
+    ## Partículas vivas.
+    fn count(self) -> i64 => self.items.len
+    ## Lanza n partículas de golpe (explosiones, chispazos).
+    fn burst(self, n: i64)
+        for i in 0..n => self._nueva()
+    ## Quita todas las partículas.
+    fn clear(self) => self.items.clear()
+
+    fn _nueva(self)
+        let c = self.config
+        if self.items.len >= c.max => return
+        let a = math.radians(c.angle + rand.range(-c.spread / 2, c.spread / 2))
+        let v = c.speed * (1 + rand.range(-c.speed_var, c.speed_var))
+        let l = max(0.01, c.life * (1 + rand.range(-c.life_var, c.life_var)))
+        let px = self.x + rand.range(-c.area_w / 2, c.area_w / 2)
+        let py = self.y + rand.range(-c.area_h / 2, c.area_h / 2)
+        self.items.push(Bit(px as f32, py as f32, (math.cos(a) * v) as f32, (math.sin(a) * v) as f32, l as f32, l as f32,
+                            rand.range(0, 360) as f32, (rand.range(-1, 1) * c.spin) as f32, rand.range(0, 1) as f32))
+
+    ## Avanza `dt` segundos: nacen las que tocan, se mueven y mueren las viejas.
+    fn update(self, dt: f64)
+        let c = self.config
+        if self.active and c.rate > 0
+            self._acc += c.rate * dt
+            while self._acc >= 1
+                self._nueva()
+                self._acc -= 1
+        let roz = max(0.0, 1 - c.drag * dt) as f32
+        let g = (c.gravity * dt) as f32
+        let gx = (c.gravity_x * dt) as f32
+        let fdt = dt as f32
+        var i = self.items.len - 1
+        while i >= 0
+            var p = self.items[i]
+            p.vida -= fdt
+            if p.vida <= 0
+                self.items[i] = self.items.last()
+                self.items.pop()
+                i -= 1
+                continue
+            p.vx = (p.vx + gx) * roz
+            p.vy = (p.vy + g) * roz
+            let nx = p.x + p.vx * fdt
+            let ny = p.y + p.vy * fdt
+            var choca = ny as f64 >= c.floor_y
+            if not choca and c.solid != nil
+                let s = c.solid
+                choca = s(nx as f64, ny as f64)
+            if choca
+                // rebota en vertical; si viene casi de lado, rebota en horizontal
+                if (p.vy.abs() >= p.vx.abs()) or ny as f64 >= c.floor_y
+                    p.vy = -p.vy * c.bounce as f32
+                    p.vx = p.vx * (0.5 + 0.5 * c.bounce) as f32
+                else
+                    p.vx = -p.vx * c.bounce as f32
+            else
+                p.x = nx
+                p.y = ny
+            p.rot += p.rot_v * fdt
+            self.items[i] = p
+            i -= 1
+
+    ## Dibuja las partículas.
+    fn draw(self)
+        let c = self.config
+        let antes = game.get_blend()
+        game.blend(c.blend)
+        let usa_img = c.image.id > 0
+        for p in self.items
+            let t = (1 - p.vida / p.vida_max) as f64
+            let col = curve_color(c.colors, t)
+            let tam = curve(c.sizes, t)
+            if tam <= 0.05 or (col & 255) == 0 => continue
+            if c.streak > 0
+                game.line(p.x, p.y, p.x - p.vx * c.streak, p.y - p.vy * c.streak, tam, col)
+            elif usa_img
+                c.image.draw_ex(p.x, p.y, scale: tam * 2 / max(1.0, c.image.w as f64), rotation: p.rot, tint: col)
+            elif c.square
+                if c.spin == 0
+                    game.rect(p.x - tam, p.y - tam, tam * 2, tam * 2, col)
+                else
+                    let a = math.radians(p.rot as f64)
+                    let ca = math.cos(a) * tam
+                    let sa = math.sin(a) * tam
+                    game.polygon([p.x - ca + sa, p.y - sa - ca, p.x + ca + sa, p.y + sa - ca, p.x + ca - sa, p.y + sa + ca, p.x - ca - sa, p.y - sa + ca], col)
+            else
+                game.circle(p.x, p.y, tam, col)
+        game.blend(antes)
+
+## Valor de una curva (lista de puntos repartidos de 0 a 1) en t.
+fn curve(points: [f64], t: f64) -> f64
+    if points.len == 0 => return 3
+    if points.len == 1 => return points[0]
+    let f = clamp(t, 0.0, 1.0) * (points.len - 1) as f64
+    let i = min(f as i64, points.len - 2)
+    return points[i] + (points[i + 1] - points[i]) * (f - i as f64)
+
+## Color de una curva de colores en t (mezcla también la opacidad).
+fn curve_color(colors: [u32], t: f64) -> u32
+    if colors.len == 0 => return game.fade(game.WHITE, (1 - t) as f32)
+    if colors.len == 1 => return colors[0]
+    let f = clamp(t, 0.0, 1.0) * (colors.len - 1) as f64
+    let i = min(f as i64, colors.len - 2)
+    return game.mix(colors[i], colors[i + 1], (f - i as f64) as f32)
+
+# ---------------------------------------------------------------- presets
+## Fuego: sube, de amarillo a rojo transparente, brillando al juntarse.
+fn fire() -> Config
+    return Config(rate: 90, life: 0.9, speed: 70, angle: -90, spread: 35, gravity: -60, drag: 1.2,
+                  colors: [game.rgba(255, 250, 200, 255), game.rgba(255, 190, 60, 230), game.rgba(240, 80, 30, 160), game.rgba(80, 20, 10, 0)],
+                  sizes: [7.0, 5.0, 2.0], blend: game.BLEND_ADD, area_w: 14)
+## Humo: lento, crece y se desvanece.
+fn smoke() -> Config
+    return Config(rate: 18, life: 2.5, speed: 30, angle: -90, spread: 40, gravity: -15, drag: 0.6,
+                  colors: [game.rgba(120, 120, 130, 0), game.rgba(110, 110, 120, 140), game.rgba(90, 90, 100, 0)],
+                  sizes: [6.0, 14.0, 26.0], area_w: 10)
+## Chispas: rápidas, caen y rebotan en el suelo si lo hay.
+fn sparks() -> Config
+    return Config(rate: 0, life: 0.6, speed: 320, spread: 360, gravity: 600, drag: 0.4, bounce: 0.5,
+                  colors: [game.WHITE, game.YELLOW, game.rgba(255, 120, 0, 0)], sizes: [2.0, 1.5, 0.5], blend: game.BLEND_ADD, streak: 0.015)
+## Lluvia: cae en una franja ancha (cambia area_w al ancho de la pantalla).
+fn rain() -> Config
+    return Config(rate: 300, life: 1.2, life_var: 0.1, speed: 700, speed_var: 0.1, angle: 100, spread: 4,
+                  colors: [game.rgba(170, 200, 255, 160), game.rgba(170, 200, 255, 120)], sizes: [1.2, 1.2], area_w: 960, streak: 0.025)
+## Explosión: un estallido (usa burst) que se frena y se apaga.
+fn explosion() -> Config
+    return Config(rate: 0, life: 0.7, speed: 380, speed_var: 0.6, spread: 360, drag: 3.5,
+                  colors: [game.WHITE, game.rgba(255, 210, 80, 255), game.rgba(255, 90, 30, 200), game.rgba(60, 40, 40, 0)],
+                  sizes: [9.0, 6.0, 2.0], blend: game.BLEND_ADD)
+## Magia: partículas que flotan, giran y cambian de color.
+fn magic() -> Config
+    return Config(rate: 40, life: 1.4, speed: 40, spread: 360, gravity: -20, drag: 0.8, spin: 180,
+                  colors: [game.rgba(160, 120, 255, 0), game.rgba(120, 200, 255, 255), game.rgba(255, 120, 220, 0)],
+                  sizes: [1.0, 3.5, 0.5], blend: game.BLEND_ADD, area_w: 30, area_h: 30)
+## Nieve: cae despacio y a los lados.
+fn snow() -> Config
+    return Config(rate: 60, life: 6, speed: 40, angle: 90, spread: 50, gravity_x: 8, drag: 0.1,
+                  colors: [game.rgba(255, 255, 255, 0), game.WHITE, game.rgba(255, 255, 255, 0)], sizes: [2.0, 2.5, 2.0], area_w: 960)
+
+test "curvas"
+    assert_eq(curve([0.0, 10.0], 0.5), 5.0)
+    assert_eq(curve([0.0, 10.0, 0.0], 0.5), 10.0)
+    assert_eq(curve_color([0x000000FF, 0xFFFFFFFF], 0), 0x000000FF)
+
+test "emisor: nacen, mueren, rebotan"
+    rand.seed(7)
+    var cfg = sparks()
+    cfg.floor_y = 100
+    var e = Emitter(0, 90, cfg)
+    e.burst(50)
+    assert_eq(e.count(), 50)
+    for i in 0..30 => e.update(1.0 / 60)
+    for p in e.items => assert(p.y <= 100)       // nada atraviesa el suelo
+    for i in 0..60 => e.update(1.0 / 60)
+    assert_eq(e.count(), 0)                      // vivían como mucho 0,78 s
+    var f = Emitter(0, 0, fire())
+    f.update(0.5)                                // 90 por segundo -> 45 (todas viven más de 0,5 s)
+    assert(f.count() >= 44 and f.count() <= 45)

@@ -740,7 +740,7 @@ function activate(context) {
     reg("lich.newProject", async () => {
         const name = await vscode.window.showInputBox({ prompt: "Nombre del proyecto" });
         if (!name) return;
-        const tpl = await vscode.window.showQuickPick(["app", "game", "web", "desktop", "engine", "lib"], { placeHolder: "Plantilla" });
+        const tpl = await vscode.window.showQuickPick(["app", "game", "platformer", "topdown", "web", "desktop", "engine", "lib"], { placeHolder: "Plantilla" });
         const l = lichCommandLine(["new", name, "-t", tpl || "app"]);
         if (l) terminal().sendText(l);
     });

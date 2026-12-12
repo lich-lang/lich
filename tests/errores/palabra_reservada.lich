@@ -1,0 +1,5 @@
+# espera: que es una palabra reservada de Lich
+fn f(from: int) -> int => 1
+
+fn main()
+    print(f(1))

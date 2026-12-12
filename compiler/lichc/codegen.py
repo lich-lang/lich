@@ -244,6 +244,7 @@ class Compiler:
         self.embeds = []          # bytes de los archivos incrustados con embed("ruta")
         self.embed_ids = {}
         self.csources = []
+        self.prop_nodes = set()   # id() de los nodos Field que son propiedades calculadas
         self.warnings = []
         self.mod = None
         self.fn = None
@@ -430,6 +431,10 @@ class Compiler:
         for d, dep in m.uses:
             if d.names is None:
                 alias = d.alias or d.path[-1]
+                prev = m.scope.get(alias)
+                if prev is not None and prev[0] != "module":
+                    self.error(f"'{alias}' es a la vez algo declarado en este módulo y el nombre del módulo que usas (use {'.'.join(d.path)})", d,
+                               hint=f"cambia el nombre de tu declaración, o importa el módulo con otro nombre: use {'.'.join(d.path)} as {alias}_mod")
                 m.scope[alias] = ("module", dep)
             else:
                 m.scope.setdefault(d.path[-1], ("module", dep))
@@ -1139,6 +1144,8 @@ class Compiler:
                 if s and s[0] == "module":
                     inner = s[1].scope.get(e.name)
                     return bool(inner and inner[0] == "var")
+            if id(e) in self.prop_nodes:
+                return False  # propiedad calculada: es el resultado de una llamada
             return True  # campo de struct o puntero (se comprueba al generar)
         if isinstance(e, N.Index):
             return True
@@ -1158,6 +1165,8 @@ class Compiler:
         # obj.campo es lvalue sólo si obj es lvalue o puntero
         obj = e.obj
         if isinstance(obj, N.Call):
+            return True
+        if isinstance(obj, N.Field) and id(obj) in self.prop_nodes:
             return True
         if isinstance(obj, N.Field):
             return self._field_is_rvalue(obj) and not self.is_lvalue(obj)
@@ -1233,6 +1242,13 @@ class Compiler:
         if s is None:
             if e.name in BUILTINS:
                 self.error(f"'{e.name}' es una función integrada; debe llamarse con ()", e)
+            # ¿es una variable local de la función que contiene la lambda?
+            outer = getattr(self.fn, "outer", None) if self.fn else None
+            while outer is not None:
+                if any(e.name in sc.vars for sc in outer.scopes):
+                    self.error(f"'{e.name}' es una variable de la función de fuera: las lambdas de Lich aún no capturan variables locales", e,
+                               hint=f"pásala como parámetro de la lambda, guárdala en una variable del módulo (var {e.name} = ... fuera de las funciones) o usa una función con nombre")
+                outer = getattr(outer, "outer", None)
             self.error(f"'{e.name}' no está definido", e, hint=self.suggest(e.name, self.visible_names()))
         return self.symbol_value(s, e)
 
@@ -1357,6 +1373,9 @@ class Compiler:
             pf = self.find_method(info, name) if info.is_class else info.methods.get(name)
             if pf is not None and "prop" in (pf.node.attrs or []):
                 # propiedad calculada: obj.area  ==  obj.area()
+                # Su resultado es un valor temporal (no un lvalue): se marca el nodo para que
+                # addr() no genere &(llamada), que es C inválido (p. ej. a.mitad.escala(2)).
+                self.prop_nodes.add(id(e))
                 self.resolve_fn(pf)
                 if getattr(pf.node, "private", False):
                     self.check_private(pf.owner, name, e, "propiedad")
@@ -1895,6 +1914,7 @@ class Compiler:
             params.append((p.name, self.resolve_type(p.type)))
         saved = (self.fn, self.out, self.ind)
         ctx = FnCtx(T.VOID, name)
+        ctx.outer = saved[0]          # para explicar bien el error si usa una variable de fuera
         self.fn = ctx
         self.out = []
         self.ind = 1
@@ -1966,6 +1986,11 @@ class Compiler:
                     return self.call_symbol(inner, e, expected, f, s[1])
                 if s and s[0] == "struct":
                     return self.static_call(s[1], f.name, e, expected)
+                if s and s[0] == "alias":
+                    at = self.resolve_type(s[1].type, self.mod)
+                    at = at.elem if at.kind == "ptr" and at.elem.kind == "struct" else at
+                    if at.kind == "struct":
+                        return self.static_call(at.info, f.name, e, expected)
             if isinstance(f.obj, N.Field) and isinstance(f.obj.obj, N.Name) and not self.find_var(f.obj.obj.name):
                 s = self.mod.scope.get(f.obj.obj.name)
                 if s and s[0] == "module":
@@ -2000,7 +2025,32 @@ class Compiler:
             return self.emit_call(info.cname, t.params, t.ret, t.variadic, e.args, e, f"'{info.name}'")
         if kind == "module":
             self.error(f"'{info.name}' es un módulo, no una función", e)
+        if kind == "alias":
+            return self.construct_alias(info, e, mod or self.mod)
         self.error("esto no se puede llamar", e)
+
+    def construct_alias(self, d, e, mod):
+        """Alias como constructor: type Pos = Punto -> Pos(1, 2); type Puntos = [int] -> Puntos(1, 2)."""
+        t = self.resolve_type(d.type, mod)
+        st = t.elem if t.kind == "ptr" and t.elem.kind == "struct" else t
+        if st.kind == "struct":
+            info = st.info
+            if info.is_class:
+                return self.construct_class(info, e.args, e)
+            return self.construct(info, e.args, e), T.struct(info)
+        if t.kind == "list":
+            if any(nm is not None for nm, _ in e.args):
+                self.error(f"{d.name}(...) crea una lista: recibe sólo valores, como {d.name}(1, 2, 3)", e)
+            return self.expr(N.ListLit([a for _, a in e.args], line=e.line, col=e.col), t)
+        if t.kind == "map":
+            if not e.args:
+                return self.expr(N.MapLit([], line=e.line, col=e.col), t)
+            if len(e.args) != 1 or e.args[0][0] != "=>":
+                self.error(f"{d.name}(...) crea un mapa: recibe pares 'clave => valor'", e,
+                           hint=f'{d.name}("ana" => 30, "luis" => 25)')
+            return self.expr(e.args[0][1], t)
+        self.error(f"'{d.name}' es otro nombre para {T.tname(t)}, que no tiene constructor", e,
+                   hint=f"para convertir un valor usa 'as':  x as {d.name}")
 
     def emit_call(self, callee, ptypes, ret, variadic, args, e, what, pnames=None, prefix=(), extern=False,
                   defaults=None):
@@ -2311,6 +2361,13 @@ class Compiler:
         def need_lvalue():
             if not self.is_lvalue(obj):
                 self.error(f"'{name}' modifica la lista: debe ser una variable o campo", e)
+            # una lista que llega como parámetro es una copia de la "cabecera": si crece aquí,
+            # quien llamó no ve los elementos nuevos (y puede quedarse con memoria liberada)
+            if name in ("push", "insert", "reserve", "extend", "append") and isinstance(obj, N.Name):
+                pv = self.find_var(obj.name)
+                if pv is not None and getattr(pv, "is_param", False) and pv.type is not None and pv.type.kind == "list":
+                    self.warn(f"'{obj.name}.{name}()' hace crecer una lista que llegó como parámetro: quien llamó no verá los cambios",
+                              e, "W0005", hint=f"recibe un puntero ({obj.name}: *[...]) y pasa &lista al llamar, o devuelve la lista con return")
 
         if name == "get":
             # xs.get(i)  ==  xs[i]   (sin corchetes)
@@ -3215,8 +3272,40 @@ class Compiler:
             if cl is not None:
                 self.fn.scopes[-1].cleanups.append(cl)
 
+    def module_target(self, tgt):
+        """Si el destino de una asignación empieza por módulo.miembro (conf.x, conf.punto.x,
+        conf.lista[0]...), devuelve (nombre del módulo, nodo Field del miembro, símbolo)."""
+        e = tgt
+        while isinstance(e, (N.Field, N.Index)):
+            inner = e.obj
+            if isinstance(e, N.Field) and isinstance(inner, N.Name) and not self.find_var(inner.name):
+                sym = self.mod.scope.get(inner.name)
+                if sym and sym[0] == "module":
+                    return inner.name, e, sym[1].scope.get(e.name)
+            e = inner
+        return None
+
     def s_Assign(self, s):
         tgt = s.target
+        # variables de otro módulo: conf.contador = 5 (se permite si es 'var')
+        mtgt = self.module_target(tgt)
+        if mtgt is not None:
+            mname, mfield, msym = mtgt
+            full = f"{mname}.{mfield.name}"
+            if msym is None:
+                self.expr(mfield)          # da el error «el módulo no tiene...» con sugerencias
+            elif msym[0] != "var":
+                what = {"fn": "una función", "struct": "un tipo", "enum": "un enum", "module": "un módulo"}.get(msym[0], msym[0])
+                self.error(f"no se puede asignar a '{full}': es {what}, no una variable", s)
+            elif not msym[1].mutable:
+                through_ptr = False
+                if tgt is not mfield:
+                    _, rt = self.expr(mfield)
+                    through_ptr = rt.kind == "ptr"
+                if not through_ptr:
+                    what = "constante" if msym[1].kind == "const" else "inmutable (let)"
+                    self.error(f"no se puede modificar '{full}': es {what} en el módulo '{mname}'", s,
+                               hint=f"decláralo con 'var {mfield.name} = ...' en el módulo '{mname}' si debe poder cambiarse desde fuera")
         # mutabilidad
         root = self.root_name(tgt)
         if root is not None:
@@ -3241,7 +3330,7 @@ class Compiler:
                 return self.assign_map(s, tgt, ot)
         if not isinstance(tgt, (N.Name, N.Field, N.Index)) and not (isinstance(tgt, N.Unary) and tgt.op == "*"):
             self.error("no se puede asignar a esta expresión", s)
-        if isinstance(tgt, N.Field):
+        if isinstance(tgt, N.Field) and not (mtgt is not None and mtgt[1] is tgt):
             _, ot = self.expr(tgt.obj)
             base = ot.elem if ot.kind == "ptr" and ot.elem.kind == "struct" else ot
             if base.kind == "struct":
@@ -3251,9 +3340,6 @@ class Compiler:
                     if pf is not None and "prop" in (pf.node.attrs or []):
                         self.error(f"'{tgt.name}' es una propiedad calculada de {base.info.name}: sólo se puede leer", tgt,
                                    hint="las propiedades (prop) se calculan a partir de los campos; cambia los campos de los que depende")
-        if isinstance(tgt, N.Field) and isinstance(tgt.obj, N.Name):
-            # asignación a variable de módulo: mod.x = ...
-            pass
         lcode, lt = self.expr(tgt)
         if isinstance(tgt, N.Index) and isinstance(tgt.index, N.Range):
             self.error("no se puede asignar a una rebanada", s)
@@ -3275,7 +3361,7 @@ class Compiler:
             rcode, rt = self.expr(N.Binary(bop, tgt, s.value, line=s.line, col=s.col), lt)
             rcode = self.coerce(rcode, rt, lt, s.value)
         if T.is_str(lt):
-            is_global_or_local = isinstance(tgt, N.Name) or (isinstance(tgt, N.Index))
+            is_global_or_local = isinstance(tgt, (N.Name, N.Index)) or (mtgt is not None and mtgt[1] is tgt)
             if is_global_or_local:
                 self.emit(f"lich_str_assign(&{lcode}, {rcode});")
             else:
@@ -3603,7 +3689,7 @@ class Compiler:
         self.emit("{")
         self.ind += 1
         self.emit(f"static double {tv} = -1.0;")
-        self.emit("double lich_now = lich_time_now();")
+        self.emit("double lich_now = lich_clock();")
         if s.once:
             dv = self.new_id("evd")
             self.emit(f"static int {dv} = 0;")
@@ -3764,6 +3850,7 @@ class Compiler:
                 cparams.append(f"{self.ctype(t)} self")
             else:
                 v = self.declare_local(nm, t, False, borrowed=True)
+                v.is_param = True
                 cparams.append(f"{self.ctype(t)} {v.cname}")
         if self.trace:
             label = fi.name if fi.name != "test" else "test"

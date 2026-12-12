@@ -123,7 +123,13 @@ _Noreturn void lich_panic(const char* file, int line, const char* fmt, ...) {
 void lich_assert(bool ok, const char* expr, const char* file, int line) {
     if (!ok) lich_panic(file, line, "falló la aserción: %s", expr);
 }
+/* Reservas de memoria del montón (no de la arena) desde que empezó el programa: los
+ * juegos las miran por fotograma con game.allocations(). */
+int64_t lich_alloc_count = 0;
+#define COUNT_ALLOC() __atomic_fetch_add(&lich_alloc_count, 1, __ATOMIC_RELAXED)
+int64_t lich_allocations(void) { return __atomic_load_n(&lich_alloc_count, __ATOMIC_RELAXED); }
 void* lich_alloc(int64_t size) {
+    COUNT_ALLOC();
     void* p = calloc(1, (size_t)(size > 0 ? size : 1));
     if (!p) lich_panic("runtime", 0, "sin memoria (%lld bytes)", (long long)size);
     return p;
@@ -131,6 +137,7 @@ void* lich_alloc(int64_t size) {
 void* lich_dup(const void* src, int64_t size) { void* p = lich_alloc(size); memcpy(p, src, (size_t)size); return p; }
 void  lich_free(void* p) { free(p); }
 static void* xrealloc(void* p, int64_t n) {
+    COUNT_ALLOC();
     void* r = realloc(p, (size_t)n);
     if (!r) lich_panic("runtime", 0, "sin memoria (%lld bytes)", (long long)n);
     return r;
@@ -397,7 +404,16 @@ void lich_sb_f32(float v) {
     for (int p = 6; p <= 9; p++) { n = snprintf(t, sizeof t, "%.*g", p, (double)v); if (strtof(t, NULL) == v) break; }
     put_float_fix(t, n);
 }
-void lich_sb_fixed(double v, int prec) { char t[64]; int n = snprintf(t, sizeof t, "%.*f", prec, v); sb_put(t, n); }
+/* Decimales con precisión fija ("{x:.2}"). Un número enorme (1e300 con decimales) no cabe
+ * en el búfer pequeño: entonces se reserva el tamaño justo (antes se leía de más). */
+void lich_sb_fixed(double v, int prec) {
+    char t[64]; int n = snprintf(t, sizeof t, "%.*f", prec, v);
+    if (n < 0) return;
+    if (n < (int)sizeof t) { sb_put(t, n); return; }
+    char* big = (char*)malloc((size_t)n + 1);
+    if (!big) return;
+    snprintf(big, (size_t)n + 1, "%.*f", prec, v); sb_put(big, n); free(big);
+}
 void lich_sb_hex(uint64_t v, int up) { char t[32]; int n = snprintf(t, sizeof t, up ? "%llX" : "%llx", (unsigned long long)v); sb_put(t, n); }
 void lich_sb_bin(uint64_t v) {
     char t[65]; int n = 0; if (!v) { sb_put("0", 1); return; }
@@ -792,6 +808,7 @@ double lich_time_now(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec * 1e-9;
 #endif
 }
+double (*lich_clock_hook)(void) = NULL;
 int64_t lich_time_unix(void) { return (int64_t)time(NULL); }
 void lich_time_sleep(int64_t ms) {
 #ifdef _WIN32

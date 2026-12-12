@@ -314,10 +314,13 @@ class Lexer
         while j < self.src.len and self.src[j] != '\n'
             let c = self.src[j]
             if c == '"'
+                let inicio = j
                 j += 1
                 while j < self.src.len and self.src[j] != '"' and self.src[j] != '\n'
                     j += 2 if self.src[j] == '\\' else 1
                 if j >= self.src.len or self.src[j] == '\n' => return false
+                // {"..."} sólo con un texto dentro no es interpolación ("{" + x + "}")
+                if inicio == self.i + 1 and prof == 0 and j + 1 < self.src.len and self.src[j + 1] == '}' => return false
             elif c == '(' or c == '[' or c == '{'
                 prof += 1
             elif c == ')' or c == ']' or c == '}'

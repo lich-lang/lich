@@ -63,6 +63,7 @@ ejercicios con soluciones. Se genera con `lich run tools/build_docs.lich` en
 
 ## Por dentro
 * [Ficha técnica completa](44-ficha-tecnica.md) — todo lo que tiene, lo que no y sus limitaciones
+* [Estado del motor 2D](45-estado-motor-2d.md) — auditoría de 0.2.0 y qué falta para estar completo
 * [Referencia del lenguaje](20-referencia.md)
 * [Cómo funciona por dentro](23-como-funciona.md)
 * [Cómo mejorar Lich](22-mejorar-lich.md)

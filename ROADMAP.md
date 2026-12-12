@@ -22,6 +22,20 @@ El lenguaje se llamó Lyra y después Orvyn; como **Lich** la numeración empiez
 - [ ] Probar el backend raylib en Linux/macOS y el objetivo WebAssembly
 - [ ] Parser escrito en Lich (fase 2 del autohospedaje)
 
+## 0.2.0 — Motor 2D y rendimiento
+- [x] Fase 0: banco `tools/bench_juego.lich` (6 escenas) con línea base en docs/19
+- [x] Fase 0: corregidos `prop` como valor temporal, asignar `var` de otro módulo, alias `type` como
+      constructor; nuevo `process.start` (no bloquea), `os.memory_used/peak`
+- [x] Fase 0: perfilador integrado `profile` (zonas por fotograma, `game.draw_profile`)
+- [x] Fase 1: renderizador por lotes (buffers de vértices, atlas, sin límites fijos, recorte, contadores)
+- [x] Fase 2: bucle de juego y memoria (paso fijo, limitador de FPS, arena por fotograma, pools, time_scale)
+- [x] Fase 3: dibujo 2D (sprites completos, mezclas, formas, lienzos, shaders, luces, texto TTF, JPEG, pixel art)
+- [x] Fase 4: cámara y animación (Camera2D, parallax, animaciones JSON, secuencias, emisores)
+- [x] Fase 5: física y mundo (formas, capas, raycast, rejilla espacial, controlador, Tiled, A*)
+- [x] Fase 6: sonido, entrada, datos y organización (OGG, acciones, guardado, recursos, recarga en caliente)
+- [x] Cierre: auditoría completa ([estado del motor 2D](docs/45-estado-motor-2d.md)), `anim` sin reservas, plantillas `platformer` y `topdown`, fragmentos de VS Code, errores más claros
+- [ ] Pasa a 0.2.x: herramientas de depuración en el juego (formas de colisión, consola, grabar y repetir), física con giros, kit de menús de juego (ver el estado del motor 2D)
+
 ## 0.3 — tipos más potentes
 - [ ] Genéricos en funciones, structs y clases ([LEP-0001](docs/evolucion/LEP-0001-genericos.md))
 - [ ] Enums con datos, `Option[T]`, `Result[T, E]` ([LEP-0003](docs/evolucion/LEP-0003-enums-con-datos.md))

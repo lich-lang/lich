@@ -9,7 +9,7 @@ except ImportError:  # Python < 3.11
 
 from .errors import LichError
 
-TEMPLATES = ["app", "game", "web", "desktop", "engine", "lib"]
+TEMPLATES = ["app", "game", "platformer", "topdown", "web", "desktop", "engine", "lib"]
 
 
 class Project:
@@ -182,6 +182,255 @@ fn main()
     game.close()
 '''
 
+PLATFORMER = '''# {name} — juego de plataformas con física, cámara, animación y controles cambiables
+#   ← → / A D  moverse · ESPACIO saltar · ↓ bajar de una plataforma · ESC salir
+use game
+use physics
+use camera
+use anim
+use input
+
+const T = 32.0
+
+## Nivel en texto: # suelo, = plataforma de un solo sentido, * moneda, P jugador.
+fn nivel() -> str
+    return """
+##################################################
+#................................................#
+#................................................#
+#................................................#
+#.......*.................*.................*....#
+#.....=====.............=====.............====...#
+#...............*................#...............#
+#..P..........=====.......*......#......*........#
+#...........................====.#....=====......#
+##########....########.....................#######
+#................................................#
+##################################################"""
+
+## Hoja de 8 fotogramas generada aquí mismo (cámbiala por la tuya con game.load_image).
+fn hoja() -> game.Image
+    var px: [u32] = []
+    for y in 0..24
+        for x in 0..(24 * 8)
+            let f = x / 24
+            let lx = x % 24
+            let bote = (f % 4 - 2).abs()
+            let dentro = lx > 5 and lx < 18 and y > 4 + bote
+            let ojo = lx == 14 and y == 9 + bote
+            px.push(game.WHITE if ojo else (game.rgb(255, 120, 200) if dentro else game.TRANSPARENT))
+    return game.image_from_pixels(24 * 8, 24, px)
+
+fn main()
+    game.open(1280, 720, "{name}")
+    game.virtual_size(640, 360)
+    input.bind_axis("mover", game.KEY_LEFT, game.KEY_RIGHT, pad_axis: 0)
+    input.bind_axis("mover", game.KEY_A, game.KEY_D)
+    input.bind("saltar", key: game.KEY_SPACE, button: 0)
+    input.bind("bajar", key: game.KEY_DOWN)
+    // el mundo a partir del texto
+    var mundo = physics.World(gravity: 1400)
+    let filas = nivel().trim().lines()
+    var px0 = 64.0
+    var py0 = 64.0
+    var monedas: [physics.Collider] = []
+    for y in 0..filas.len
+        for x in 0..filas[y].len
+            let c = filas[y][x]
+            let wx = x as f64 * T
+            let wy = y as f64 * T
+            if c == '#' => mundo.add_box(wx, wy, T, T, is_static: true)
+            if c == '=' => mundo.add_box(wx, wy, T, 8, is_static: true, one_way: true)
+            if c == '*'
+                var m = mundo.add_circle(wx + T / 2, wy + T / 2, 8, trigger: true)
+                m.tag = "moneda"
+                monedas.push(m)
+            if c == 'P'
+                px0 = wx
+                py0 = wy
+    let cuerpo = mundo.add_capsule(px0, py0, 18, 28)
+    var pj = physics.Platformer(mundo, cuerpo, speed: 230, jump: 520)
+    // animación y cámara
+    var a = anim.Animator(hoja(), 24, 24)
+    a.add("quieto", col: 0, frames: 4, fps: 6, pingpong: true)
+    a.add("correr", col: 4, frames: 4, fps: 12)
+    var cam = camera.Camera2D(smooth: 0.12)
+    cam.deadzone(60, 40)
+    cam.lookahead(50)
+    cam.limits(0, 0, filas[0].len as f64 * T, filas.len as f64 * T)
+    cam.set(cuerpo.x, cuerpo.y)
+    var puntos = 0
+    var mira_izq = false
+    while game.running()
+        if game.key_pressed(game.KEY_ESCAPE) => break
+        let dt = min(game.dt() as f64, 1.0 / 30)
+        let dir = input.axis("mover")
+        if input.pressed("bajar") => pj.drop()
+        pj.update(dir, input.pressed("saltar"), input.down("saltar"), dt)
+        mundo.step(dt)
+        for e in mundo.events()
+            if e.kind == physics.ENTER and e.b.tag == "moneda"
+                puntos += 1
+                mundo.remove(e.b)
+        if pj.just_landed => a.squash(-0.25)
+        if pj.just_jumped => a.squash(0.25)
+        if dir != 0 => mira_izq = dir < 0
+        a.play("correr" if dir.abs() > 0.1 and pj.on_ground() else "quieto")
+        a.update(dt)
+        cam.follow(cuerpo.x, cuerpo.y)
+        cam.update(dt)
+        game.clear(game.rgb(24, 26, 40))
+        cam.begin()
+        for y in 0..filas.len
+            for x in 0..filas[y].len
+                let c = filas[y][x]
+                if c == '#' => game.rect(x as f64 * T, y as f64 * T, T, T, game.rgb(70, 80, 110))
+                if c == '=' => game.rect(x as f64 * T, y as f64 * T, T, 8, game.rgb(160, 120, 80))
+        for m in monedas
+            if m.active => game.circle(m.x, m.y, 7, game.YELLOW)
+        a.draw(cuerpo.x, cuerpo.bottom(), scale: 1.4, flip_x: mira_izq, origin_y: 1)
+        cam.end()
+        game.text("Monedas: $puntos / $(monedas.len)", 10, 10, 16, game.WHITE)
+        game.present()
+    game.close()
+'''
+
+TOPDOWN = '''# {name} — juego de vista cenital con física, cámara, animación y controles cambiables
+#   flechas / WASD / stick  moverse · ESC salir
+use game
+use physics
+use camera
+use anim
+use input
+use nav
+use math
+
+const T = 32.0
+
+## Mapa en texto: # muro, * gema, P jugador, E enemigo que te persigue con A*.
+fn mapa() -> str
+    return """
+##############################
+#............#...............#
+#..*.........#.......*.......#
+#............#...............#
+#.....P..........#####.......#
+#................#...........#
+######.....E.....#....*......#
+#....#...........#...........#
+#..*.#.......#####...........#
+#....#.......................#
+#............*.........E.....#
+##############################"""
+
+## Hoja de 4 fotogramas generada aquí (cámbiala por la tuya con game.load_image).
+fn hoja() -> game.Image
+    var px: [u32] = []
+    for y in 0..24
+        for x in 0..(24 * 4)
+            let f = x / 24
+            let dx = (x % 24) - 12
+            let dy = y - 12
+            let r = 8 + (f % 2)
+            px.push(game.rgb(120, 220, 160) if dx * dx + dy * dy < r * r else game.TRANSPARENT)
+    return game.image_from_pixels(24 * 4, 24, px)
+
+fn main()
+    game.open(1280, 720, "{name}")
+    game.virtual_size(640, 360)
+    input.bind_axis("x", game.KEY_LEFT, game.KEY_RIGHT, pad_axis: 0)
+    input.bind_axis("x", game.KEY_A, game.KEY_D)
+    input.bind_axis("y", game.KEY_UP, game.KEY_DOWN, pad_axis: 1)
+    input.bind_axis("y", game.KEY_W, game.KEY_S)
+    var mundo = physics.World(gravity: 0)
+    let filas = mapa().trim().lines()
+    let w = filas[0].len
+    let h = filas.len
+    var celdas: [i64] = []
+    var px0 = 64.0
+    var py0 = 64.0
+    var gemas: [physics.Collider] = []
+    var enemigos: [physics.Collider] = []
+    for y in 0..h
+        for x in 0..w
+            let c = filas[y][x]
+            let cx = x as f64 * T + T / 2
+            let cy = y as f64 * T + T / 2
+            celdas.push(1 if c == '#' else 0)
+            if c == '#' => mundo.add_box(x as f64 * T, y as f64 * T, T, T, is_static: true)
+            if c == '*'
+                var g = mundo.add_circle(cx, cy, 8, trigger: true)
+                g.tag = "gema"
+                gemas.push(g)
+            if c == 'E'
+                var e = mundo.add_circle(cx, cy, 10, trigger: true)
+                e.tag = "enemigo"
+                enemigos.push(e)
+            if c == 'P'
+                px0 = cx
+                py0 = cy
+    let rejilla = nav.from_cells(celdas, w, h)
+    let cuerpo = mundo.add_circle(px0, py0, 10)
+    var td = physics.TopDown(mundo, cuerpo)
+    td.speed = 170
+    var a = anim.Animator(hoja(), 24, 24)
+    a.add("andar", frames: 4, fps: 8)
+    a.play("andar")
+    var cam = camera.Camera2D(smooth: 0.15)
+    cam.limits(0, 0, w as f64 * T, h as f64 * T)
+    cam.set(cuerpo.x, cuerpo.y)
+    var puntos = 0
+    var golpes = 0
+    var pensar = 0.0
+    var rumbos: [f64] = []
+    for e in enemigos => rumbos.push(0.0)
+    while game.running()
+        if game.key_pressed(game.KEY_ESCAPE) => break
+        let dt = min(game.dt() as f64, 1.0 / 30)
+        td.update(input.axis("x"), input.axis("y"), dt)
+        // los enemigos piden un camino cada medio segundo y van hacia la siguiente casilla
+        pensar -= dt
+        for i in 0..enemigos.len
+            let e = enemigos[i]
+            if pensar <= 0
+                let camino = rejilla.find((e.x / T) as i64, (e.y / T) as i64, (cuerpo.x / T) as i64, (cuerpo.y / T) as i64)
+                if camino.len >= 4
+                    let tx = camino[2] as f64 * T + T / 2
+                    let ty = camino[3] as f64 * T + T / 2
+                    rumbos[i] = math.atan2(ty - e.y, tx - e.x)
+            e.x += math.cos(rumbos[i]) * 70 * dt
+            e.y += math.sin(rumbos[i]) * 70 * dt
+        if pensar <= 0 => pensar = 0.5
+        mundo.step(dt)
+        for ev in mundo.events()
+            if ev.kind != physics.ENTER => continue
+            if ev.b.tag == "gema"
+                puntos += 1
+                mundo.remove(ev.b)
+            elif ev.b.tag == "enemigo"
+                golpes += 1
+                cuerpo.x = px0
+                cuerpo.y = py0
+        let moviendo = cuerpo.vx.abs() + cuerpo.vy.abs() > 10
+        a.speed = 1 if moviendo else 0
+        a.update(dt)
+        cam.follow(cuerpo.x, cuerpo.y)
+        cam.update(dt)
+        game.clear(game.rgb(30, 34, 30))
+        cam.begin()
+        for y in 0..h
+            for x in 0..w
+                if filas[y][x] == '#' => game.rect(x as f64 * T, y as f64 * T, T, T, game.rgb(80, 70, 60))
+        for g in gemas
+            if g.active => game.circle(g.x, g.y, 6, game.CYAN)
+        for e in enemigos => game.circle(e.x, e.y, 10, game.RED)
+        a.draw(cuerpo.x, cuerpo.y, scale: 1.2)
+        cam.end()
+        game.text("Gemas: $puntos / $(gemas.len)   Golpes: $golpes", 10, 10, 16, game.WHITE)
+        game.present()
+    game.close()
+'''
+
 WEB = '''# {name} — servidor web con el framework `web`
 use web
 
@@ -282,10 +531,11 @@ def create(name, template):
     os.makedirs(os.path.join(root, "src"), exist_ok=True)
     pname = os.path.basename(root)
     ident = "".join(ch if ch.isalnum() else "_" for ch in pname)
-    gui = "true" if template in ("game", "desktop", "engine") else "false"
+    gui = "true" if template in ("game", "platformer", "topdown", "desktop", "engine") else "false"
     with open(os.path.join(root, "lich.toml"), "w", encoding="utf-8", newline="\n") as f:
         f.write(TOML.format(name=pname, gui="false"))
-    body = {"app": APP, "game": GAME, "web": WEB, "desktop": DESKTOP, "engine": ENGINE}.get(template)
+    body = {"app": APP, "game": GAME, "platformer": PLATFORMER, "topdown": TOPDOWN, "web": WEB, "desktop": DESKTOP,
+            "engine": ENGINE}.get(template)
     with open(os.path.join(root, "src", "main.lich"), "w", encoding="utf-8", newline="\n") as f:
         if template == "lib":
             f.write(LIB_MAIN.format(name=ident))

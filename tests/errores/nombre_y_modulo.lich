@@ -1,0 +1,7 @@
+# espera: es a la vez algo declarado en este módulo y el nombre del módulo que usas
+use json
+
+fn json() -> int => 1
+
+fn main()
+    print(1)

@@ -39,7 +39,9 @@ Cada fotograma, `scene.run` hace por ti:
 2. detecta **colisiones** entre entidades y llama a `on_hit` en ambas,
 3. quita las entidades destruidas y añade las nuevas,
 4. limpia la pantalla, dibuja `escena.draw()`, las entidades por capas (`layer`) con
-   la cámara, y por último `escena.draw_ui()` sin cámara (marcador, menús).
+   la cámara, y por último `escena.draw_ui()` sin cámara (marcador, menús),
+5. cierra el fotograma del perfilador (`profile.frame()`): si marcas zonas con
+   `profile.zone(...)`, puedes verlas con `game.draw_profile(10, 10)` en `draw_ui`.
 
 ```lich
 use scene

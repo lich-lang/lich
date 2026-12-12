@@ -1,0 +1,30 @@
+// Los alias 'type' sirven como constructor y para llamar a funciones estáticas.
+use time
+
+struct Punto
+    x: int
+    y: int = 0
+
+class Enemigo
+    vida: int = 10
+
+type Pos = Punto
+type Lugar = Pos                 // alias de un alias
+type Malo = Enemigo
+type Reloj = time.Stopwatch      // alias de un tipo de otro módulo
+type Puntos = [int]
+type Edades = {str: int}
+
+fn main()
+    let p = Pos(1, 2)
+    print(p)
+    print(Lugar(x: 5).x)
+    let m = Malo(vida: 3)
+    print(m.vida)
+    print(Reloj.start().seconds() >= 0)
+    let ps = Puntos(4, 5, 6)
+    print(ps)
+    print(Puntos().len)
+    let e = Edades("ana" => 30)
+    print(e["ana"])
+    print(Edades().len)

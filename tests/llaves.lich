@@ -1,0 +1,7 @@
+// Textos con una llave suelta: "{" + x + "}" son dos textos y una variable.
+fn main()
+    let n = "x"
+    print("{" + n + "}")
+    print("{n}", "{{n}}")
+    let m = {"a": 1}
+    print("json {\"a\": 1}", "{m[\"a\"]}")

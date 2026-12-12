@@ -1,0 +1,119 @@
+## pool — reparte casillas que se reutilizan (balas, partículas, enemigos...) sin reservar
+## ni liberar memoria durante el juego.
+##
+## El pool no guarda tus datos: reparte NÚMEROS DE CASILLA (0..cap-1) y tú guardas los
+## datos en tu propia lista, del mismo tamaño. Así funciona con cualquier tipo.
+##
+##     use pool
+##     var balas: [Bala] = []
+##     var libres = pool.Pool(500)
+##     for i in 0..libres.cap => balas.push(Bala())       // una vez, al empezar
+##
+##     let i = libres.spawn()                 // al disparar (-1 si está lleno)
+##     if i >= 0 => balas[i] = Bala(x, y, 400)
+##
+##     for i in libres.alive()                // recorrer sólo las vivas
+##         balas[i].y -= balas[i].v * dt
+##         if balas[i].y < 0 => libres.release(i)
+##
+## Dentro del `for` puedes liberar la casilla actual o crear otras: se recorre una foto de
+## las casillas vivas al empezar el bucle. Si liberas OTRA casilla dentro del bucle y te
+## importa no tocarla después, comprueba `libres.is_alive(i)`.
+
+class Pool
+    ## Número total de casillas.
+    cap: i64
+    _libres: [i64]        # pila de casillas libres
+    _pos: [i64]           # posición de cada casilla en _vivas (-1 = libre)
+    _vivas: [i64]         # casillas en uso, juntas (para recorrerlas rápido)
+    _foto: [i64]          # copia que devuelve alive() (se reutiliza: no reserva)
+
+    init(cap: i64)
+        requires cap > 0, "pool.Pool: el número de casillas debe ser mayor que 0, p. ej. pool.Pool(500)"
+        self.cap = cap
+        self._libres.reserve(cap)
+        self._pos.reserve(cap)
+        self._vivas.reserve(cap)
+        self._foto.reserve(cap)
+        var i = cap - 1
+        while i >= 0
+            self._libres.push(i)            // la 0 queda arriba: se reparten en orden
+            i -= 1
+        for k in 0..cap => self._pos.push(-1)
+
+    ## Ocupa una casilla libre y devuelve su número, o -1 si están todas en uso.
+    fn spawn(self) -> i64
+        if self._libres.len == 0 => return -1
+        let i = self._libres.pop()
+        self._pos[i] = self._vivas.len
+        self._vivas.push(i)
+        return i
+
+    ## Devuelve la casilla `i` al pool. Liberar una casilla libre no hace nada.
+    fn release(self, i: i64)
+        requires i >= 0 and i < self.cap, "pool.release: la casilla está fuera del pool (0..cap-1)"
+        let p = self._pos[i]
+        if p < 0 => return
+        let ultima = self._vivas[self._vivas.len - 1]  // la última ocupa el hueco
+        self._vivas[p] = ultima
+        self._pos[ultima] = p
+        self._vivas.pop()
+        self._pos[i] = -1
+        self._libres.push(i)
+
+    ## ¿Está en uso la casilla `i`?
+    fn is_alive(self, i: i64) -> bool => i >= 0 and i < self.cap and self._pos[i] >= 0
+
+    ## Casillas en uso ahora mismo, para recorrerlas con `for`.
+    fn alive(self) -> [i64]
+        self._foto.clear()
+        for i in self._vivas => self._foto.push(i)
+        return self._foto
+
+    ## Cuántas casillas hay en uso.
+    fn count(self) -> i64 => self._vivas.len
+    ## Cuántas quedan libres.
+    fn free_count(self) -> i64 => self._libres.len
+    ## ¿Están todas en uso?
+    fn full(self) -> bool => self._libres.len == 0
+
+    ## Libera todas las casillas.
+    fn clear(self)
+        for i in self._vivas
+            self._pos[i] = -1
+            self._libres.push(i)
+        self._vivas.clear()
+
+test "repartir y devolver"
+    let p = Pool(3)
+    assert_eq(p.spawn(), 0)
+    assert_eq(p.spawn(), 1)
+    assert_eq(p.spawn(), 2)
+    assert_eq(p.spawn(), -1)
+    assert(p.full())
+    p.release(1)
+    assert(not p.is_alive(1))
+    assert_eq(p.count(), 2)
+    assert_eq(p.spawn(), 1)
+    p.release(1)
+    p.release(1)                        // dos veces: no pasa nada
+    assert_eq(p.free_count(), 1)
+
+test "liberar mientras se recorre"
+    let p = Pool(100)
+    for k in 0..100 => p.spawn()
+    var vistas = 0
+    for i in p.alive()
+        vistas += 1
+        if i % 2 == 0 => p.release(i)
+        if i == 51 => p.spawn()           // reutiliza una casilla liberada
+    assert_eq(vistas, 100)
+    assert_eq(p.count(), 51)
+    var suma = 0
+    for i in p.alive()
+        assert(p.is_alive(i))
+        suma += 1
+    assert_eq(suma, 51)
+    p.clear()
+    assert_eq(p.count(), 0)
+    assert_eq(p.free_count(), 100)

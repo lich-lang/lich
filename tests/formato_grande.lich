@@ -1,0 +1,7 @@
+// Formatear con decimales fijos un número enorme (antes leía memoria de más).
+fn main()
+    let x = 1e300
+    let s = "{x:.2}"
+    print(s.len, s.starts_with("1000000000000000052504760255"), s.ends_with(".00"))
+    print("{-2.5e200:.1}".len)
+    print("{3.14159:.3}")

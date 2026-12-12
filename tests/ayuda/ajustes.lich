@@ -1,0 +1,17 @@
+// Módulo auxiliar de tests/globales_de_modulo.lich (no es una prueba por sí mismo).
+struct Punto
+    x: int
+    y: int
+
+class Jugador
+    vidas: int = 3
+
+var volumen = 50
+var nombre = "Lich"
+var niveles: [int] = []
+var puntos: {str: int} = {}
+var origen = Punto(0, 0)
+let jugador = Jugador()
+let VERSION = 1
+
+fn resumen() -> str => "volumen=$volumen nombre=$nombre niveles=$niveles puntos=$puntos origen=$(origen.x),$(origen.y) vidas=$(jugador.vidas)"

@@ -102,3 +102,973 @@ test "colisiones"
     assert(b.on_ground and b.bottom() == 15)
     assert(circles(0, 0, 5, 8, 0, 4))
     assert(not circle_rect(0, 0, 1, 5, 5, 2, 2))
+
+# ======================================================================== mundo físico
+# Un mundo con cuerpos de varias formas, gravedad, rejilla espacial, capas, disparadores,
+# eventos, rayos y consultas. Cada forma es un "polígono convexo redondeado": una lista
+# de vértices más un radio. Caja = 4 vértices; círculo = 1 vértice con radio; cápsula =
+# 2 vértices (un segmento vertical) con radio; polígono = n vértices. Así una única
+# prueba (ejes separadores con radio) sirve para todas las parejas de formas.
+
+## Capas de colisión (un cuerpo choca con otro si la capa de cada uno está en la máscara del otro).
+const LAYER_1: u32 = 1
+const LAYER_2: u32 = 2
+const LAYER_3: u32 = 4
+const LAYER_4: u32 = 8
+const LAYER_5: u32 = 16
+const LAYER_6: u32 = 32
+const LAYER_7: u32 = 64
+const LAYER_8: u32 = 128
+const ALL_LAYERS: u32 = 0xFFFFFFFF
+
+## Tipos de evento.
+const ENTER = 0
+const STAY = 1
+const EXIT = 2
+
+const SHAPE_BOX = 0
+const SHAPE_CIRCLE = 1
+const SHAPE_CAPSULE = 2
+const SHAPE_POLYGON = 3
+
+## Un cuerpo del mundo. x, y es su centro (en polígonos, el punto que diste al crearlo).
+class Collider
+    id: i64 = -1
+    x: f64 = 0
+    y: f64 = 0
+    vx: f64 = 0
+    vy: f64 = 0
+    shape: i64 = 0
+    verts: [f64]              # vértices relativos a (x, y): x1, y1, x2, y2...
+    radius: f64 = 0
+    is_static: bool = false
+    one_way: bool = false
+    trigger: bool = false
+    bullet: bool = false
+    ## Capas: en qué capas está y con cuáles choca.
+    layer: u32 = 1
+    mask: u32 = 0xFFFFFFFF
+    mass: f64 = 1
+    ## Rebote (0..1) y rozamiento (0..1).
+    restitution: f64 = 0
+    friction: f64 = 0.2
+    gravity_scale: f64 = 1
+    ## ¿Pisa algo (normal hacia arriba)? ¿Toca una pared a la izquierda o a la derecha?
+    on_ground: bool = false
+    on_wall_left: bool = false
+    on_wall_right: bool = false
+    ground_nx: f64 = 0
+    ground_ny: f64 = -1
+    ## Para dejarse caer a través de las plataformas de un solo sentido.
+    drop_through: bool = false
+    ## Si es true, sus choques normales también generan eventos (los disparadores siempre).
+    report: bool = false
+    active: bool = true
+    ## Tus datos: un número y una etiqueta.
+    data: i64 = 0
+    tag: str = ""
+    _x0: f64 = 0
+    _y0: f64 = 0
+    _x1: f64 = 0
+    _y1: f64 = 0
+    _prev_bottom: f64 = 0
+
+    fn _aabb(self)
+        var x0 = 1e300
+        var y0 = 1e300
+        var x1 = -1e300
+        var y1 = -1e300
+        var i = 0
+        while i < self.verts.len
+            let vx = self.x + self.verts[i]
+            let vy = self.y + self.verts[i + 1]
+            if vx < x0 => x0 = vx
+            if vx > x1 => x1 = vx
+            if vy < y0 => y0 = vy
+            if vy > y1 => y1 = vy
+            i += 2
+        self._x0 = x0 - self.radius
+        self._y0 = y0 - self.radius
+        self._x1 = x1 + self.radius
+        self._y1 = y1 + self.radius
+
+    ## Rectángulo que lo contiene: izquierda, arriba, derecha, abajo.
+    fn left(self) -> f64 => self._x0
+    fn top(self) -> f64 => self._y0
+    fn right(self) -> f64 => self._x1
+    fn bottom(self) -> f64 => self._y1
+
+## Un evento entre dos cuerpos: ENTER (empiezan a tocarse), STAY (siguen), EXIT (dejan de tocarse).
+struct Event
+    kind: i64
+    a: Collider
+    b: Collider
+
+## Resultado de un rayo.
+struct Hit
+    hit: bool = false
+    x: f64 = 0
+    y: f64 = 0
+    nx: f64 = 0
+    ny: f64 = 0
+    t: f64 = 1                # fracción del recorrido (0 = el origen, 1 = el final)
+    body: Collider = nil
+
+class World
+    gravity: f64 = 900
+    gravity_x: f64 = 0
+    ## Lado de cada celda de la rejilla espacial (px). Mejor algo mayor que los cuerpos típicos.
+    cell: f64 = 64
+    ## Paso máximo de simulación: un fotograma largo se parte en varios.
+    max_step: f64 = 1.0 / 60
+    ## Vueltas de resolución por paso (más = pilas más estables).
+    iterations: i64 = 2
+    bodies: [Collider]
+    _events: [Event]
+    _dkeys: [i64]
+    _skeys: [i64]
+    _static_dirty: bool = true
+    _pairs: [i64]
+    _prev_pairs: [i64]
+    _n: f64 = 0
+    _nx: f64 = 0
+    _ny: f64 = 0
+    _depth: f64 = 0
+    _tests: i64 = 0
+    _pa: [f64] = [0.0, 0.0]               # listas de trabajo reutilizadas (sin reservar memoria en cada prueba)
+    _pb: [f64] = [0.0, 0.0]
+    _q: [f64] = [0.0, 0.0]
+
+    fn _add(self, c: Collider) -> Collider
+        c.id = self.bodies.len
+        c._aabb()
+        c._prev_bottom = c._y1
+        self.bodies.push(c)
+        if c.is_static => self._static_dirty = true
+        return c
+
+    ## Caja de w x h con su esquina superior izquierda en (x, y) (x, y del cuerpo = su centro).
+    fn add_box(self, x: f64, y: f64, w: f64, h: f64, is_static: bool = false, one_way: bool = false, trigger: bool = false,
+               bullet: bool = false) -> Collider
+        requires w > 0 and h > 0, "physics.add_box: el ancho y el alto deben ser mayores que 0"
+        var c = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_BOX, is_static: is_static, one_way: one_way, trigger: trigger, bullet: bullet)
+        c.verts = [-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2]
+        return self._add(c)
+
+    ## Círculo de radio r con centro en (x, y).
+    fn add_circle(self, x: f64, y: f64, r: f64, is_static: bool = false, trigger: bool = false, bullet: bool = false) -> Collider
+        requires r > 0, "physics.add_circle: el radio debe ser mayor que 0"
+        var c = Collider(x: x, y: y, shape: SHAPE_CIRCLE, radius: r, is_static: is_static, trigger: trigger, bullet: bullet)
+        c.verts = [0.0, 0.0]
+        return self._add(c)
+
+    ## Cápsula vertical de w x h (ideal para personajes: no se engancha en los bordes)
+    ## con su esquina superior izquierda en (x, y).
+    fn add_capsule(self, x: f64, y: f64, w: f64, h: f64, is_static: bool = false, trigger: bool = false) -> Collider
+        requires w > 0 and h >= w, "physics.add_capsule: hace falta ancho > 0 y alto >= ancho"
+        let r = w / 2
+        var c = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_CAPSULE, radius: r, is_static: is_static, trigger: trigger)
+        c.verts = [0.0, -(h / 2 - r), 0.0, h / 2 - r]
+        return self._add(c)
+
+    ## Polígono convexo con los puntos en pares (relativos a x, y). Para rampas:
+    ## add_polygon([0.0, 0, 200, 0, 200, -80], x: 400, y: 500, is_static: true).
+    fn add_polygon(self, points: [f64], x: f64 = 0, y: f64 = 0, is_static: bool = false, one_way: bool = false,
+                   trigger: bool = false) -> Collider
+        requires points.len >= 6 and points.len % 2 == 0, "physics.add_polygon: hacen falta al menos 3 puntos (6 números, en pares x, y)"
+        var c = Collider(x: x, y: y, shape: SHAPE_POLYGON, is_static: is_static, one_way: one_way, trigger: trigger)
+        c.verts = points.clone()
+        // sentido de los vértices: horario en pantalla (y hacia abajo)
+        var area = 0.0
+        let n = points.len / 2
+        for i in 0..n
+            let j = (i + 1) % n
+            area += points[i * 2] * points[j * 2 + 1] - points[j * 2] * points[i * 2 + 1]
+        if area < 0
+            var inv: [f64] = []
+            var k = n - 1
+            while k >= 0
+                inv.push(points[k * 2])
+                inv.push(points[k * 2 + 1])
+                k -= 1
+            c.verts = inv
+        return self._add(c)
+
+    ## Añade como cuerpos fijos las casillas sólidas de una rejilla (cells[y * w + x] != 0),
+    ## uniendo las vecinas en rectángulos grandes: muchos menos cuerpos y sin bordes
+    ## internos donde engancharse. tw x th: tamaño de casilla; (ox, oy): esquina del mapa.
+    ## Devuelve cuántos rectángulos creó. one_way: plataformas de un solo sentido.
+    fn add_grid(self, cells: [i64], w: i64, h: i64, tw: f64, th: f64, ox: f64 = 0, oy: f64 = 0, one_way: bool = false) -> i64
+        requires cells.len >= w * h, "physics.add_grid: la rejilla tiene menos casillas que w * h"
+        var usada: [bool] = []
+        for i in 0..(w * h) => usada.push(false)
+        var n = 0
+        for y in 0..h
+            var x = 0
+            while x < w
+                let i = y * w + x
+                if cells[i] == 0 or usada[i]
+                    x += 1
+                    continue
+                // tramo horizontal
+                var x1 = x
+                while x1 + 1 < w and cells[y * w + x1 + 1] != 0 and not usada[y * w + x1 + 1] => x1 += 1
+                // crecer hacia abajo mientras la fila entera del tramo sea sólida y libre
+                var y1 = y
+                var sigue = not one_way
+                while sigue and y1 + 1 < h
+                    for k in x..=x1
+                        if cells[(y1 + 1) * w + k] == 0 or usada[(y1 + 1) * w + k]
+                            sigue = false
+                            break
+                    if sigue => y1 += 1
+                for yy in y..=y1
+                    for k in x..=x1 => usada[yy * w + k] = true
+                self.add_box(ox + x as f64 * tw, oy + y as f64 * th, (x1 - x + 1) as f64 * tw, (y1 - y + 1) as f64 * th,
+                             is_static: true, one_way: one_way)
+                n += 1
+                x = x1 + 1
+        return n
+
+    ## Quita un cuerpo del mundo (deja de chocar y de moverse).
+    fn remove(self, c: Collider)
+        c.active = false
+        if c.is_static => self._static_dirty = true
+
+    ## Eventos del último step (ENTER, STAY, EXIT).
+    fn events(self) -> [Event] => self._events
+
+    ## Parejas que se comprobaron con detalle en el último paso (para medir la rejilla).
+    fn tests(self) -> i64 => self._tests
+
+    # ------------------------------------------------ rejilla espacial
+    fn _cell_of(self, v: f64) -> i64 => (v / self.cell).floor() as i64
+
+    fn _key(cx: i64, cy: i64) -> i64 => ((cx + 524288) << 20) | (cy + 524288)
+
+    fn _push_cells(self, keys: *[i64], c: Collider)
+        let cx0 = self._cell_of(c._x0)
+        let cy0 = self._cell_of(c._y0)
+        let cx1 = min(self._cell_of(c._x1), cx0 + 63)
+        let cy1 = min(self._cell_of(c._y1), cy0 + 63)
+        for cy in cy0..=cy1
+            for cx in cx0..=cx1 => keys.push((World._key(cx, cy) << 20) | c.id)
+
+    fn _build_static(self)
+        self._skeys.clear()
+        for c in self.bodies
+            if c.active and c.is_static
+                c._aabb()
+                self._push_cells(&self._skeys, c)
+        self._skeys.sort()
+        self._static_dirty = false
+
+    # primera posición de _skeys con celda >= h (búsqueda binaria)
+    fn _lower(self, h: i64) -> i64
+        var lo = 0
+        var hi = self._skeys.len
+        let objetivo = h << 20
+        while lo < hi
+            let m = (lo + hi) / 2
+            if self._skeys[m] < objetivo
+                lo = m + 1
+            else
+                hi = m
+        return lo
+
+    # ¿Es (cx, cy) la celda donde empieza la intersección de las dos cajas? (para no probar dos veces)
+    fn _first_cell(self, a: Collider, b: Collider, cx: i64, cy: i64) -> bool
+        return self._cell_of(max(a._x0, b._x0)) == cx and self._cell_of(max(a._y0, b._y0)) == cy
+
+    # ------------------------------------------------ prueba de choque (ejes separadores con radio)
+    fn _project(c: Collider, ax: f64, ay: f64, out: [f64])
+        var lo = 1e300
+        var hi = -1e300
+        var i = 0
+        while i < c.verts.len
+            let d = (c.x + c.verts[i]) * ax + (c.y + c.verts[i + 1]) * ay
+            if d < lo => lo = d
+            if d > hi => hi = d
+            i += 2
+        out[0] = lo - c.radius
+        out[1] = hi + c.radius
+
+    # Punto más cercano a (px, py) en el contorno de c (sin radio): devuelve [x, y].
+    fn _closest(c: Collider, px: f64, py: f64, out: [f64])
+        let n = c.verts.len / 2
+        if n == 1
+            out[0] = c.x + c.verts[0]
+            out[1] = c.y + c.verts[1]
+            return
+        var mejor = 1e300
+        let tramos = n if n > 2 else 1
+        for i in 0..tramos
+            let j = (i + 1) % n
+            let ax = c.x + c.verts[i * 2]
+            let ay = c.y + c.verts[i * 2 + 1]
+            let bx = c.x + c.verts[j * 2]
+            let by = c.y + c.verts[j * 2 + 1]
+            let ex = bx - ax
+            let ey = by - ay
+            let l2 = ex * ex + ey * ey
+            var t = ((px - ax) * ex + (py - ay) * ey) / l2 if l2 > 0 else 0.0
+            t = clamp(t, 0.0, 1.0)
+            let qx = ax + ex * t
+            let qy = ay + ey * t
+            let d = (qx - px) * (qx - px) + (qy - py) * (qy - py)
+            if d < mejor
+                mejor = d
+                out[0] = qx
+                out[1] = qy
+
+    fn _try_axis(self, a: Collider, b: Collider, ax: f64, ay: f64, pa: [f64], pb: [f64]) -> bool
+        let l = (ax * ax + ay * ay).sqrt()
+        if l < 1e-9 => return true
+        let ux = ax / l
+        let uy = ay / l
+        World._project(a, ux, uy, pa)
+        World._project(b, ux, uy, pb)
+        let o = min(pa[1], pb[1]) - max(pa[0], pb[0])
+        if o <= 0 => return false
+        if o < self._depth
+            self._depth = o
+            self._nx = ux
+            self._ny = uy
+        return true
+
+    fn _edge_axes(self, s: Collider, a: Collider, b: Collider, pa: [f64], pb: [f64]) -> bool
+        let n = s.verts.len / 2
+        if n < 2 => return true
+        let tramos = n if n > 2 else 1
+        for i in 0..tramos
+            let j = (i + 1) % n
+            let ex = s.verts[j * 2] - s.verts[i * 2]
+            let ey = s.verts[j * 2 + 1] - s.verts[i * 2 + 1]
+            if not self._try_axis(a, b, -ey, ex, pa, pb) => return false
+        return true
+
+    fn _vertex_axes(self, s: Collider, o: Collider, a: Collider, b: Collider, pa: [f64], pb: [f64], q: [f64]) -> bool
+        var i = 0
+        while i < s.verts.len
+            let px = s.x + s.verts[i]
+            let py = s.y + s.verts[i + 1]
+            World._closest(o, px, py, q)
+            if not self._try_axis(a, b, q[0] - px, q[1] - py, pa, pb) => return false
+            i += 2
+        return true
+
+    ## ¿Se tocan a y b? Si es así deja en _nx, _ny (de a hacia b) y _depth cuánto se meten.
+    fn overlap(self, a: Collider, b: Collider) -> bool
+        self._tests += 1
+        let pa = self._pa
+        let pb = self._pb
+        let q = self._q
+        self._depth = 1e300
+        if not self._edge_axes(a, a, b, pa, pb) => return false
+        if not self._edge_axes(b, a, b, pa, pb) => return false
+        let redondos = a.radius > 0 or b.radius > 0 or a.verts.len < 6 or b.verts.len < 6
+        if redondos
+            if not self._vertex_axes(a, b, a, b, pa, pb, q) => return false
+            if not self._vertex_axes(b, a, a, b, pa, pb, q) => return false
+        if self._depth >= 1e299
+            self._nx = 0
+            self._ny = 1
+            self._depth = 0
+        // la normal debe ir de a hacia b
+        let cax = (a._x0 + a._x1) / 2
+        let cay = (a._y0 + a._y1) / 2
+        let cbx = (b._x0 + b._x1) / 2
+        let cby = (b._y0 + b._y1) / 2
+        if (cbx - cax) * self._nx + (cby - cay) * self._ny < 0
+            self._nx = -self._nx
+            self._ny = -self._ny
+        return true
+
+    fn _layers_ok(a: Collider, b: Collider) -> bool => (a.layer & b.mask) != 0 and (b.layer & a.mask) != 0
+
+    fn _pair(self, a: Collider, b: Collider)
+        if not World._layers_ok(a, b) => return
+        if a._x1 < b._x0 or b._x1 < a._x0 or a._y1 < b._y0 or b._y1 < a._y0 => return
+        if not self.overlap(a, b) => return
+        if a.trigger or b.trigger or a.report or b.report
+            let i = min(a.id, b.id)
+            let j = max(a.id, b.id)
+            self._pairs.push((i << 32) | j)
+        if a.trigger or b.trigger => return
+        self._resolve(a, b, self._nx, self._ny, self._depth)
+
+    # Separa a y b (normal n de a hacia b, profundidad d) y ajusta sus velocidades.
+    fn _resolve(self, a: Collider, b: Collider, nx: f64, ny: f64, d: f64)
+        // plataformas de un solo sentido: sólo sostienen desde arriba
+        if b.one_way and not a.is_static
+            if a.drop_through or ny < 0.5 or a._prev_bottom > b._y0 + 2 or a.vy < -1 => return
+        if a.one_way and not b.is_static
+            if b.drop_through or ny > -0.5 or b._prev_bottom > a._y0 + 2 or b.vy < -1 => return
+        let ia = 0.0 if a.is_static else 1 / max(a.mass, 0.0001)
+        let ib = 0.0 if b.is_static else 1 / max(b.mass, 0.0001)
+        let suma = ia + ib
+        if suma <= 0 => return
+        // suelo y paredes
+        if not a.is_static
+            if ny > 0.5
+                a.on_ground = true
+                a.ground_nx = -nx
+                a.ground_ny = -ny
+            if nx > 0.7 => a.on_wall_right = true
+            if nx < -0.7 => a.on_wall_left = true
+        if not b.is_static
+            if ny < -0.5
+                b.on_ground = true
+                b.ground_nx = nx
+                b.ground_ny = ny
+            if nx < -0.7 => b.on_wall_right = true
+            if nx > 0.7 => b.on_wall_left = true
+        // en suelos que se pueden pisar (rampas) contra algo fijo, se empuja en vertical:
+        // así un personaje parado en una rampa no resbala
+        if b.is_static and ny > 0.5 and not a.is_static
+            a.y -= d / ny
+            if a.vy > 0 => a.vy = 0
+            a._aabb()
+            return
+        if a.is_static and ny < -0.5 and not b.is_static
+            b.y -= d / -ny
+            if b.vy > 0 => b.vy = 0
+            b._aabb()
+            return
+        // separar según la masa
+        a.x -= nx * d * ia / suma
+        a.y -= ny * d * ia / suma
+        b.x += nx * d * ib / suma
+        b.y += ny * d * ib / suma
+        // velocidad: quitar lo que entra en el otro (con rebote) y rozamiento
+        let rvx = b.vx - a.vx
+        let rvy = b.vy - a.vy
+        let vn = rvx * nx + rvy * ny
+        if vn < 0
+            let e = max(a.restitution, b.restitution)
+            let j = -(1 + e) * vn / suma
+            a.vx -= j * ia * nx
+            a.vy -= j * ia * ny
+            b.vx += j * ib * nx
+            b.vy += j * ib * ny
+            let tx = -ny
+            let ty = nx
+            let vt = rvx * tx + rvy * ty
+            let mu = (a.friction * b.friction).sqrt()      // como Box2D: si uno no roza, no hay rozamiento
+            let jt = clamp(-vt / suma, -mu * j, mu * j)
+            a.vx -= jt * ia * tx
+            a.vy -= jt * ia * ty
+            b.vx += jt * ib * tx
+            b.vy += jt * ib * ty
+        if ia > 0 => a._aabb()
+        if ib > 0 => b._aabb()
+
+    # ------------------------------------------------ simulación
+    ## Avanza el mundo `dt` segundos (en pasos de como mucho max_step).
+    fn step(self, dt: f64)
+        if dt <= 0 => return
+        if self._static_dirty => self._build_static()
+        self._pairs.clear()
+        self._tests = 0
+        let n = max(1, (dt / self.max_step).ceil() as i64)
+        let h = dt / n as f64
+        for k in 0..n => self._substep(h)
+        self._make_events()
+
+    fn _substep(self, dt: f64)
+        for c in self.bodies
+            if not c.active or c.is_static => continue
+            c._prev_bottom = c._y1
+            c.on_ground = false
+            c.on_wall_left = false
+            c.on_wall_right = false
+            if not c.trigger
+                c.vx += self.gravity_x * c.gravity_scale * dt
+                c.vy += self.gravity * c.gravity_scale * dt
+            if c.bullet
+                self._sweep(c, dt)
+            else
+                c.x += c.vx * dt
+                c.y += c.vy * dt
+            c._aabb()
+        for it in 0..self.iterations
+            // dinámicos entre sí: claves (celda, cuerpo) ordenadas; los de la misma celda se prueban
+            self._dkeys.clear()
+            for c in self.bodies
+                if c.active and not c.is_static => self._push_cells(&self._dkeys, c)
+            self._dkeys.sort()
+            var i = 0
+            let total = self._dkeys.len
+            while i < total
+                let celda = self._dkeys[i] >> 20
+                var j = i + 1
+                while j < total and (self._dkeys[j] >> 20) == celda => j += 1
+                if j - i > 1
+                    let cx = (celda >> 20) - 524288
+                    let cy = (celda & 1048575) - 524288
+                    for p in i..j
+                        let a = self.bodies[self._dkeys[p] & 1048575]
+                        for q in (p + 1)..j
+                            let b = self.bodies[self._dkeys[q] & 1048575]
+                            if self._first_cell(a, b, cx, cy) => self._pair(a, b)
+                i = j
+            // dinámicos contra fijos
+            if self._skeys.len > 0
+                for a in self.bodies
+                    if not a.active or a.is_static => continue
+                    let cx0 = self._cell_of(a._x0)
+                    let cy0 = self._cell_of(a._y0)
+                    let cx1 = min(self._cell_of(a._x1), cx0 + 63)
+                    let cy1 = min(self._cell_of(a._y1), cy0 + 63)
+                    for cy in cy0..=cy1
+                        for cx in cx0..=cx1
+                            let hc = World._key(cx, cy)
+                            var k = self._lower(hc)
+                            while k < self._skeys.len and (self._skeys[k] >> 20) == hc
+                                let b = self.bodies[self._skeys[k] & 1048575]
+                                if b.active and self._first_cell(a, b, cx, cy) => self._pair(a, b)
+                                k += 1
+
+    fn _make_events(self)
+        self._events.clear()
+        self._pairs.sort()
+        var cur: [i64] = []
+        for p in self._pairs
+            if cur.len == 0 or cur.last() != p => cur.push(p)
+        // comparar con el paso anterior (las dos listas están ordenadas)
+        var i = 0
+        var j = 0
+        while i < cur.len or j < self._prev_pairs.len
+            if j >= self._prev_pairs.len or (i < cur.len and cur[i] < self._prev_pairs[j])
+                self._event(ENTER, cur[i])
+                i += 1
+            elif i >= cur.len or self._prev_pairs[j] < cur[i]
+                self._event(EXIT, self._prev_pairs[j])
+                j += 1
+            else
+                self._event(STAY, cur[i])
+                i += 1
+                j += 1
+        self._prev_pairs.clear()
+        for p in cur => self._prev_pairs.push(p)
+
+    fn _event(self, kind: i64, key: i64)
+        let a = self.bodies[key >> 32]
+        let b = self.bodies[key & 0xFFFFFFFF]
+        if a.active and b.active or kind == EXIT => self._events.push(Event(kind, a, b))
+
+    # Movimiento por barrido: el cuerpo avanza hasta lo primero que toque en su camino.
+    fn _sweep(self, c: Collider, dt: f64)
+        let dx = c.vx * dt
+        let dy = c.vy * dt
+        let largo = (dx * dx + dy * dy).sqrt()
+        let tam = max(c._x1 - c._x0, c._y1 - c._y0) / 2
+        if largo < tam * 0.5
+            c.x += dx
+            c.y += dy
+            return
+        let h = self._ray(c.x, c.y, c.x + dx, c.y + dy, c.mask, tam, c)
+        if not h.hit
+            c.x += dx
+            c.y += dy
+            return
+        c.x = h.x + h.nx * 0.01
+        c.y = h.y + h.ny * 0.01
+        let vn = c.vx * h.nx + c.vy * h.ny
+        if vn < 0
+            c.vx -= (1 + c.restitution) * vn * h.nx
+            c.vy -= (1 + c.restitution) * vn * h.ny
+
+    # ------------------------------------------------ rayos y consultas
+    ## Lanza un rayo de (x1, y1) a (x2, y2) y devuelve lo primero que toca (los disparadores
+    ## no cuentan). mask: con qué capas puede chocar.
+    fn raycast(self, x1: f64, y1: f64, x2: f64, y2: f64, mask: u32 = 0xFFFFFFFF) -> Hit
+        if self._static_dirty => self._build_static()
+        return self._ray(x1, y1, x2, y2, mask, 0, nil)
+
+    fn _ray(self, x1: f64, y1: f64, x2: f64, y2: f64, mask: u32, grosor: f64, salvo: Collider) -> Hit
+        var mejor = Hit(t: 1.0)
+        let bx0 = min(x1, x2) - grosor
+        let by0 = min(y1, y2) - grosor
+        let bx1 = max(x1, x2) + grosor
+        let by1 = max(y1, y2) + grosor
+        for c in self.bodies
+            if not c.active or c.trigger or c == salvo or (c.layer & mask) == 0 => continue
+            if c._x1 < bx0 or c._x0 > bx1 or c._y1 < by0 or c._y0 > by1 => continue
+            let h = World._ray_body(c, x1, y1, x2, y2, grosor)
+            if h.hit and h.t < mejor.t
+                mejor = h
+                mejor.body = c
+        return mejor
+
+    # Rayo contra un cuerpo (con `extra` de grosor): prueba sus vértices como círculos y sus
+    # lados desplazados por el radio.
+    fn _ray_body(c: Collider, x1: f64, y1: f64, x2: f64, y2: f64, extra: f64) -> Hit
+        var mejor = Hit(t: 1.0)
+        let r = c.radius + extra
+        let dx = x2 - x1
+        let dy = y2 - y1
+        let n = c.verts.len / 2
+        // ¿empieza dentro? (polígonos) -> sin choque, como en la mayoría de motores
+        if r > 0
+            for i in 0..n
+                let cx = c.x + c.verts[i * 2]
+                let cy = c.y + c.verts[i * 2 + 1]
+                let fx = x1 - cx
+                let fy = y1 - cy
+                let a = dx * dx + dy * dy
+                let b = 2 * (fx * dx + fy * dy)
+                let cc = fx * fx + fy * fy - r * r
+                let disc = b * b - 4 * a * cc
+                if disc >= 0 and a > 0
+                    let t = (-b - disc.sqrt()) / (2 * a)
+                    if t >= 0 and t < mejor.t
+                        mejor = Hit(true, x1 + dx * t, y1 + dy * t, (fx + dx * t) / r, (fy + dy * t) / r, t)
+        if n >= 2
+            let tramos = n if n > 2 else 1
+            for i in 0..tramos
+                let j = (i + 1) % n
+                let ax0 = c.x + c.verts[i * 2]
+                let ay0 = c.y + c.verts[i * 2 + 1]
+                let bx0 = c.x + c.verts[j * 2]
+                let by0 = c.y + c.verts[j * 2 + 1]
+                let ex = bx0 - ax0
+                let ey = by0 - ay0
+                let el = (ex * ex + ey * ey).sqrt()
+                if el <= 0 => continue
+                // normal hacia fuera (vértices en sentido horario con y hacia abajo)
+                var nx = ey / el
+                var ny = -ex / el
+                for lado in 0..(2 if n == 2 else 1)
+                    if lado == 1
+                        nx = -nx
+                        ny = -ny
+                    let ax = ax0 + nx * r
+                    let ay = ay0 + ny * r
+                    let den = dx * ny - dy * nx
+                    let den2 = dx * nx + dy * ny
+                    if den2 >= 0 => continue                 # va en la misma dirección que la normal: no entra
+                    let t = ((ax - x1) * nx + (ay - y1) * ny) / den2
+                    if t < 0 or t >= mejor.t => continue
+                    let hx = x1 + dx * t
+                    let hy = y1 + dy * t
+                    let u = ((hx - ax) * ex + (hy - ay) * ey) / (el * el)
+                    if u < 0 or u > 1 => continue
+                    mejor = Hit(true, hx, hy, nx, ny, t)
+                    let sin_uso = den
+        return mejor
+
+    ## Cuerpos que tocan el círculo (x, y, r).
+    fn query_circle(self, x: f64, y: f64, r: f64, mask: u32 = 0xFFFFFFFF) -> [Collider]
+        var sonda = Collider(x: x, y: y, shape: SHAPE_CIRCLE, radius: r, layer: 0xFFFFFFFF, mask: mask)
+        sonda.verts = [0.0, 0.0]
+        return self._query(sonda)
+
+    ## Cuerpos que tocan el rectángulo (x, y, w, h).
+    fn query_rect(self, x: f64, y: f64, w: f64, h: f64, mask: u32 = 0xFFFFFFFF) -> [Collider]
+        var sonda = Collider(x: x + w / 2, y: y + h / 2, shape: SHAPE_BOX, layer: 0xFFFFFFFF, mask: mask)
+        sonda.verts = [-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2]
+        return self._query(sonda)
+
+    ## Cuerpos que tocan el punto (x, y).
+    fn query_point(self, x: f64, y: f64, mask: u32 = 0xFFFFFFFF) -> [Collider] => self.query_circle(x, y, 0.001, mask)
+
+    fn _query(self, sonda: Collider) -> [Collider]
+        sonda._aabb()
+        var out: [Collider] = []
+        for c in self.bodies
+            if not c.active or (c.layer & sonda.mask) == 0 => continue
+            if c._x1 < sonda._x0 or c._x0 > sonda._x1 or c._y1 < sonda._y0 or c._y0 > sonda._y1 => continue
+            if self.overlap(sonda, c) => out.push(c)
+        return out
+
+test "formas: caja, círculo, cápsula y polígono se detectan"
+    var w = World()
+    let caja = w.add_box(0, 0, 10, 10)
+    let bola = w.add_circle(14, 5, 5)
+    assert(w.overlap(caja, bola))
+    assert_eq(w._nx, 1.0)
+    let lejos = w.add_circle(30, 5, 5)
+    assert(not w.overlap(caja, lejos))
+    let cap = w.add_capsule(0, 9, 10, 30)
+    assert(w.overlap(caja, cap))
+    let rampa = w.add_polygon([0.0, 0, 100, 0, 100, -50], x: 200, y: 100)
+    let encima = w.add_circle(260, 70, 5)
+    assert(w.overlap(rampa, encima))
+    let fuera = w.add_circle(220, 60, 5)
+    assert(not w.overlap(rampa, fuera))
+
+test "gravedad, suelo y rampa sin resbalar"
+    var w = World(gravity: 900)
+    w.add_box(-500, 100, 1000, 20, is_static: true)
+    let c = w.add_capsule(-10, 0, 20, 40)
+    for i in 0..120 => w.step(1.0 / 60)
+    assert(c.on_ground)
+    assert((c.bottom() - 100).abs() < 1.5)
+    var w2 = World(gravity: 900)
+    w2.add_polygon([0.0, 0, 200, 0, 200, -100], x: 0, y: 200, is_static: true)
+    let b = w2.add_capsule(140, 50, 20, 40)
+    for i in 0..60 => w2.step(1.0 / 60)
+    let x_antes = b.x
+    for i in 0..120 => w2.step(1.0 / 60)
+    assert(b.on_ground)
+    assert((b.x - x_antes).abs() < 1)          // quieto en la rampa
+
+test "plataforma de un solo sentido"
+    var w = World(gravity: 900)
+    w.add_box(0, 100, 100, 10, is_static: true, one_way: true)
+    let sube = w.add_box(40, 130, 10, 10)
+    sube.vy = -400                              // salta desde abajo: la atraviesa
+    for i in 0..20 => w.step(1.0 / 60)
+    assert(sube.y < 100)
+    for i in 0..120 => w.step(1.0 / 60)
+    assert(sube.on_ground)                      // y cae encima
+    assert((sube.bottom() - 100).abs() < 1.5)
+
+test "capas, disparadores y eventos"
+    var w = World(gravity: 0)
+    let a = w.add_box(0, 0, 10, 10)
+    let zona = w.add_box(20, 0, 10, 10, trigger: true)
+    a.vx = 600
+    var entradas = 0
+    var salidas = 0
+    for i in 0..10
+        w.step(1.0 / 60)
+        for e in w.events()
+            if e.kind == ENTER => entradas += 1
+            if e.kind == EXIT => salidas += 1
+    assert_eq(entradas, 1)
+    assert_eq(salidas, 1)
+    let b = w.add_box(200, 0, 10, 10)
+    let c = w.add_box(205, 0, 10, 10)
+    b.layer = LAYER_2
+    c.mask = LAYER_1                           // c no choca con la capa 2
+    w.step(1.0 / 60)
+    assert_eq(c.x, 210.0)
+
+test "rayos, consultas y balas que no atraviesan"
+    var w = World(gravity: 0)
+    let pared = w.add_box(100, -50, 10, 100, is_static: true)
+    let h = w.raycast(0, 0, 300, 0)
+    assert(h.hit and h.body == pared)
+    assert((h.x - 100).abs() < 0.001 and h.nx == -1.0)
+    assert_eq(w.query_circle(105, 0, 3).len, 1)
+    assert_eq(w.query_rect(0, 0, 20, 20).len, 0)
+    let bala = w.add_circle(0, 0, 2, bullet: true)
+    bala.vx = 30000                              // 500 px por paso
+    w.step(1.0 / 60)
+    assert(bala.x < 100)
+
+test "rejilla de casillas unida en rectángulos"
+    var w = World()
+    // 4 x 3:  ##..
+    //         ####
+    //         ####
+    let c = [1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1]
+    assert_eq(w.add_grid(c, 4, 3, 16, 16), 2)    // 2x3 y 2x2
+    assert_eq(w.raycast(40, -10, 40, 100).y, 16.0)
+
+test "rejilla: muchos cuerpos, pocas pruebas"
+    var w = World(gravity: 0, cell: 32)
+    for i in 0..2000 => w.add_box((i % 50) as f64 * 40, (i / 50) as f64 * 40, 10, 10)
+    w.step(1.0 / 60)
+    assert(w.tests() < 100)                     // separados: casi ninguna prueba detallada
+
+# ======================================================================== controladores
+## Personaje de plataformas sobre un cuerpo del mundo, con los trucos que hacen que un
+## salto "se sienta bien":
+##   * coyote time: se puede saltar un instante después de dejar el borde;
+##   * memoria de salto: si pulsas saltar justo antes de tocar el suelo, salta al tocarlo;
+##   * altura variable: si sueltas el botón mientras sube, el salto se corta;
+##   * aceleración en el suelo y en el aire, y caída máxima.
+##
+##     var pj = physics.Platformer(mundo, heroe, speed: 220, jump: 420)
+##     // cada fotograma, antes de mundo.step(dt):
+##     pj.update(dir_x, game.key_pressed(game.KEY_SPACE), game.key_down(game.KEY_SPACE), dt)
+class Platformer
+    world: World
+    body: Collider
+    speed: f64 = 220
+    jump: f64 = 420
+    ## Aceleración en el suelo y en el aire (px/s²).
+    accel: f64 = 2400
+    air_accel: f64 = 1400
+    ## Segundos de coyote time y de memoria de salto.
+    coyote: f64 = 0.1
+    buffer: f64 = 0.12
+    ## Al soltar el salto mientras sube, la velocidad se multiplica por esto (salto corto).
+    jump_cut: f64 = 0.45
+    max_fall: f64 = 900
+    ## true en el fotograma en que empezó un salto o en que aterrizó (para sonidos y squash).
+    just_jumped: bool = false
+    just_landed: bool = false
+    _coyote_t: f64 = 0
+    _buffer_t: f64 = 0
+    _subiendo: bool = false
+    _en_suelo_antes: bool = false
+    _drop_t: f64 = 0
+
+    init(world: World, body: Collider, speed: f64 = 220, jump: f64 = 420)
+        self.world = world
+        self.body = body
+        self.speed = speed
+        self.jump = jump
+        body.friction = 0
+
+    fn on_ground(self) -> bool => self.body.on_ground
+
+    ## Se deja caer a través de las plataformas de un solo sentido durante un momento.
+    fn drop(self)
+        self._drop_t = 0.25
+        self.body.drop_through = true
+
+    ## dir: -1..1 (izquierda/derecha); jump_pressed: se pulsó saltar en este fotograma;
+    ## jump_held: el botón sigue pulsado.
+    fn update(self, dir: f64, jump_pressed: bool, jump_held: bool, dt: f64)
+        let b = self.body
+        self.just_jumped = false
+        self.just_landed = b.on_ground and not self._en_suelo_antes
+        self._en_suelo_antes = b.on_ground
+        if self._drop_t > 0
+            self._drop_t -= dt
+            if self._drop_t <= 0 => b.drop_through = false
+        // horizontal: acercarse a la velocidad deseada
+        let objetivo = clamp(dir, -1.0, 1.0) * self.speed
+        let a = (self.accel if b.on_ground else self.air_accel) * dt
+        if b.vx < objetivo
+            b.vx = min(b.vx + a, objetivo)
+        elif b.vx > objetivo
+            b.vx = max(b.vx - a, objetivo)
+        // coyote time y memoria de salto
+        if b.on_ground
+            self._coyote_t = self.coyote
+            self._subiendo = false
+        else
+            self._coyote_t -= dt
+        if jump_pressed
+            self._buffer_t = self.buffer
+        else
+            self._buffer_t -= dt
+        if self._buffer_t > 0 and self._coyote_t > 0
+            b.vy = -self.jump
+            self._buffer_t = 0
+            self._coyote_t = 0
+            self._subiendo = true
+            self.just_jumped = true
+        // altura variable
+        if self._subiendo and not jump_held and b.vy < 0
+            b.vy *= self.jump_cut
+            self._subiendo = false
+        if b.vy >= 0 => self._subiendo = false
+        if b.vy > self.max_fall => b.vy = self.max_fall
+
+## Personaje con vista cenital (desde arriba): se mueve en 8 direcciones con aceleración y
+## se desliza junto a las paredes. Pone la gravedad de su cuerpo a 0.
+class TopDown
+    world: World
+    body: Collider
+    speed: f64 = 150
+    accel: f64 = 1500
+    ## Frenado al soltar (px/s²).
+    decel: f64 = 1800
+    ## Última dirección hacia la que se movió (para dibujar hacia dónde mira).
+    face_x: f64 = 0
+    face_y: f64 = 1
+
+    init(world: World, body: Collider, speed: f64 = 150)
+        self.world = world
+        self.body = body
+        self.speed = speed
+        body.gravity_scale = 0
+        body.friction = 0
+
+    ## dir_x, dir_y: -1..1. En diagonal no va más rápido.
+    fn update(self, dir_x: f64, dir_y: f64, dt: f64)
+        let b = self.body
+        var dx = dir_x
+        var dy = dir_y
+        let l = (dx * dx + dy * dy).sqrt()
+        if l > 1
+            dx /= l
+            dy /= l
+        if l > 0.01
+            self.face_x = dx / max(l, 1.0) if l < 1 else dx
+            self.face_y = dy / max(l, 1.0) if l < 1 else dy
+        // cada eje por separado: si una pared frena uno, el otro sigue (se desliza)
+        let tx = dx * self.speed
+        let ty = dy * self.speed
+        let ax = (self.accel if dx.abs() > 0.01 else self.decel) * dt
+        let ay = (self.accel if dy.abs() > 0.01 else self.decel) * dt
+        b.vx = min(b.vx + ax, tx) if b.vx < tx else max(b.vx - ax, tx)
+        b.vy = min(b.vy + ay, ty) if b.vy < ty else max(b.vy - ay, ty)
+
+test "plataformas: coyote time, memoria de salto y salto corto"
+    var w = World(gravity: 1200)
+    w.add_box(0, 100, 100, 20, is_static: true)
+    let cuerpo = w.add_capsule(40, 40, 20, 40)
+    var pj = Platformer(w, cuerpo, speed: 200, jump: 400)
+    for i in 0..30
+        pj.update(0, false, false, 1.0 / 60)
+        w.step(1.0 / 60)
+    assert(pj.on_ground())
+    // correr y salirse del borde; saltar 0,06 s después todavía vale (coyote)
+    var fuera = 0
+    for i in 0..60
+        pj.update(1, false, false, 1.0 / 60)
+        w.step(1.0 / 60)
+        if not cuerpo.on_ground
+            fuera += 1
+            if fuera == 4 => break
+    pj.update(1, true, true, 1.0 / 60)
+    assert(pj.just_jumped)
+    // memoria de salto: pulsado en el aire justo antes de aterrizar
+    var w2 = World(gravity: 1200)
+    w2.add_box(0, 100, 100, 20, is_static: true)
+    let c2 = w2.add_capsule(40, 0, 20, 40)
+    var p2 = Platformer(w2, c2)
+    c2.vy = 200
+    var salto = false
+    var pulsado = false
+    for i in 0..60
+        let ahora = not pulsado and c2.bottom() > 85 and not c2.on_ground    // aún en el aire, a punto de tocar
+        if ahora => pulsado = true
+        p2.update(0, ahora, true, 1.0 / 60)
+        w2.step(1.0 / 60)
+        if p2.just_jumped => salto = true
+    assert(salto)
+    // salto corto: soltar enseguida sube menos que mantener
+    var alto_largo = 0.0
+    var alto_corto = 0.0
+    for modo in 0..2
+        var w3 = World(gravity: 1200)
+        w3.add_box(0, 100, 100, 20, is_static: true)
+        let c3 = w3.add_capsule(40, 58, 20, 40)
+        var p3 = Platformer(w3, c3)
+        for i in 0..5
+            p3.update(0, false, false, 1.0 / 60)
+            w3.step(1.0 / 60)
+        var minimo = c3.y
+        for i in 0..60
+            p3.update(0, i == 0, modo == 0 or i < 4, 1.0 / 60)
+            w3.step(1.0 / 60)
+            minimo = min(minimo, c3.y)
+        if modo == 0
+            alto_largo = 58 - minimo
+        else
+            alto_corto = 58 - minimo
+    assert(alto_corto < alto_largo * 0.7)
+
+test "vista cenital: diagonal no más rápida y se desliza por la pared"
+    var w = World(gravity: 900)
+    w.add_box(100, -100, 10, 300, is_static: true)
+    let c = w.add_circle(80, 0, 8)
+    var td = TopDown(w, c, speed: 100)
+    for i in 0..10
+        td.update(1, 1, 1.0 / 60)
+        w.step(1.0 / 60)
+    assert((c.vx * c.vx + c.vy * c.vy).sqrt() <= 100.001)   // en diagonal, como mucho la velocidad normal
+    for i in 0..50
+        td.update(1, 1, 1.0 / 60)
+        w.step(1.0 / 60)
+    assert(c.x < 100)                          // la pared lo para en x
+    assert((c.vy - 70.71).abs() < 0.1)         // pero sigue bajando a su velocidad: se desliza

@@ -1,0 +1,228 @@
+## seq — secuencias: encadena animaciones de valores, esperas y llamadas sin tener que
+## llevar tú los tiempos.
+##
+##     use seq
+##     use tween
+##     var intro = seq.Sequence()
+##     intro.tween("x", -200, 320, 1.0, tween.out_back)
+##          .wait(0.5)
+##          .call(sonar_campana)
+##          .tween("alpha", 1, 0, 0.8)
+##     // cada fotograma:
+##     intro.update(dt)
+##     game.text("TÍTULO", intro.value("x"), 100, 40, game.fade(game.WHITE, intro.value("alpha", 1) as f32))
+##
+## Como las lambdas de Lich aún no capturan variables, la secuencia anima VALORES CON
+## NOMBRE y tú los lees con value(nombre). Para entidades de `scene` hay atajos que las
+## mueven y desvanecen directamente: move(e, x, y, s) y fade(e, alpha, s).
+## also() hace que el paso siguiente vaya a la vez que el anterior.
+
+use tween
+use scene
+
+## Un paso de la secuencia.
+struct Step
+    kind: i64              # 0 valor, 1 espera, 2 llamada, 3 mover entidad, 4 opacidad de entidad
+    name: str = ""
+    a: f64 = 0
+    b: f64 = 0
+    a2: f64 = 0
+    b2: f64 = 0
+    dur: f64 = 0
+    ease: fn(f64) -> f64 = nil
+    f: fn() = nil
+    ent: scene.Entity = nil
+    from_current: bool = false
+    with_prev: bool = false
+    _t: f64 = 0
+    _started: bool = false
+
+class Sequence
+    steps: [Step]
+    names: [str]
+    vals: [f64]
+    ## Vueltas que da (1 = una vez, -1 = para siempre).
+    loops: i64 = 1
+    ## Velocidad (1 normal).
+    speed: f64 = 1
+    paused: bool = false
+    _i: i64 = 0
+    _vuelta: i64 = 0
+    _also: bool = false
+
+    fn _add(self, s: Step) -> Sequence
+        var p = s
+        p.with_prev = self._also
+        self._also = false
+        self.steps.push(p)
+        return self
+
+    ## Anima el valor `name` de `start` a `end` en `seconds` (ease: una función de tween;
+    ## por defecto in_out_quad).
+    fn tween(self, name: str, start: f64, end: f64, seconds: f64, ease: fn(f64) -> f64 = nil) -> Sequence
+        if self._index(name) < 0 => self._set(name, start)
+        return self._add(Step(0, name, a: start, b: end, dur: seconds, ease: ease))
+
+    ## Anima `name` desde el valor que tenga en ese momento hasta `end`.
+    fn to(self, name: str, end: f64, seconds: f64, ease: fn(f64) -> f64 = nil) -> Sequence
+        return self._add(Step(0, name, b: end, dur: seconds, ease: ease, from_current: true))
+
+    ## Espera `seconds`.
+    fn wait(self, seconds: f64) -> Sequence => self._add(Step(1, dur: seconds))
+
+    ## Llama a una función (sin argumentos) y sigue.
+    fn call(self, f: fn()) -> Sequence => self._add(Step(2, f: f))
+
+    ## Mueve una entidad de scene hasta (x, y) en `seconds`.
+    fn move(self, e: scene.Entity, x: f64, y: f64, seconds: f64, ease: fn(f64) -> f64 = nil) -> Sequence
+        return self._add(Step(3, b: x, b2: y, dur: seconds, ease: ease, ent: e, from_current: true))
+
+    ## Cambia la opacidad (alpha) de una entidad de scene hasta `alpha` en `seconds`.
+    fn fade(self, e: scene.Entity, alpha: f64, seconds: f64, ease: fn(f64) -> f64 = nil) -> Sequence
+        return self._add(Step(4, b: alpha, dur: seconds, ease: ease, ent: e, from_current: true))
+
+    ## El paso que se añada a continuación irá a la vez que el anterior.
+    fn also(self) -> Sequence
+        self._also = true
+        return self
+
+    ## Repite la secuencia `times` veces (-1 = para siempre).
+    fn repeat(self, times: i64 = -1) -> Sequence
+        self.loops = times
+        return self
+
+    fn _index(self, name: str) -> i64
+        for i in 0..self.names.len
+            if self.names[i] == name => return i
+        return -1
+
+    fn _set(self, name: str, v: f64)
+        let i = self._index(name)
+        if i < 0
+            self.names.push(name)
+            self.vals.push(v)
+        else
+            self.vals[i] = v
+
+    ## Valor actual de `name` (o `default` si la secuencia aún no lo ha tocado).
+    fn value(self, name: str, default: f64 = 0) -> f64
+        let i = self._index(name)
+        return self.vals[i] if i >= 0 else default
+
+    ## ¿Terminó?
+    fn done(self) -> bool => self._i >= self.steps.len
+
+    ## Vuelve a empezar.
+    fn reset(self)
+        self._i = 0
+        self._vuelta = 0
+        for k in 0..self.steps.len
+            self.steps[k]._t = 0
+            self.steps[k]._started = false
+
+    fn _start(self, k: i64)
+        var s = self.steps[k]
+        s._started = true
+        s._t = 0
+        if s.from_current
+            if s.kind == 0 => s.a = self.value(s.name)
+            if s.kind == 3 and s.ent != nil
+                s.a = s.ent.x
+                s.a2 = s.ent.y
+            if s.kind == 4 and s.ent != nil => s.a = s.ent.alpha
+        self.steps[k] = s
+        if s.kind == 2 and s.f != nil
+            let f = s.f
+            f()
+
+    # Avanza el paso k; devuelve el tiempo sobrante si terminó, o -1 si sigue.
+    fn _run(self, k: i64, dt: f64) -> f64
+        if not self.steps[k]._started => self._start(k)
+        var s = self.steps[k]
+        if s.kind == 2 => return dt
+        s._t += dt
+        let p = min(s._t / s.dur, 1.0) if s.dur > 0 else 1.0
+        let e = s.ease(p) if s.ease != nil else tween.in_out_quad(p)
+        match s.kind
+            0 => self._set(s.name, s.a + (s.b - s.a) * e)
+            3 =>
+                if s.ent != nil
+                    s.ent.x = s.a + (s.b - s.a) * e
+                    s.ent.y = s.a2 + (s.b2 - s.a2) * e
+            4 =>
+                if s.ent != nil => s.ent.alpha = s.a + (s.b - s.a) * e
+        self.steps[k] = s
+        if p >= 1 => return max(0.0, s._t - s.dur)
+        return -1
+
+    ## Avanza la secuencia `dt` segundos (llámalo cada fotograma).
+    fn update(self, dt: f64)
+        if self.paused => return
+        var resto = dt * self.speed
+        var guarda = 0
+        while self._i < self.steps.len and guarda < 1000
+            guarda += 1
+            // el grupo: este paso y los siguientes marcados con also()
+            var fin = self._i + 1
+            while fin < self.steps.len and self.steps[fin].with_prev => fin += 1
+            var sobra = resto
+            var acabado = true
+            for k in self._i..fin
+                let r = self._run(k, resto)
+                if r < 0
+                    acabado = false
+                else
+                    sobra = min(sobra, r)
+            if not acabado => return
+            self._i = fin
+            resto = sobra
+            if self._i >= self.steps.len
+                self._vuelta += 1
+                if self.loops < 0 or self._vuelta < self.loops
+                    let v = self._vuelta
+                    self.reset()
+                    self._vuelta = v
+                    if resto <= 0 => return
+
+var _llamadas = 0
+fn _contar() => _llamadas += 1
+
+test "valores encadenados, espera y llamada"
+    _llamadas = 0
+    var s = Sequence()
+    s.tween("x", 0, 100, 1.0, tween.linear).wait(0.5).call(_contar).tween("y", 10, 20, 1.0, tween.linear)
+    s.update(0.5)
+    assert_eq(s.value("x"), 50.0)
+    s.update(0.75)                       // x termina, espera 0.25 de 0.5
+    assert_eq(s.value("x"), 100.0)
+    assert_eq(_llamadas, 0)
+    s.update(0.5)                        // termina la espera, llama, y 0.25 de y
+    assert_eq(_llamadas, 1)
+    assert_eq(s.value("y"), 12.5)
+    s.update(5)
+    assert(s.done())
+
+test "a la vez, desde el valor actual y repetición"
+    var s = Sequence()
+    s.tween("a", 0, 10, 1, tween.linear).also().tween("b", 0, 20, 2, tween.linear).to("a", 0, 1, tween.linear)
+    s.update(1)
+    assert_eq(s.value("a"), 10.0)
+    assert_eq(s.value("b"), 10.0)
+    s.update(1.5)                        // b acaba en 2 s; después "a" vuelve a 0 en 1 s
+    assert_eq(s.value("a"), 5.0)
+    var r = Sequence()
+    r.tween("t", 0, 1, 1, tween.linear).repeat(3)
+    r.update(2.5)
+    assert_eq(r.value("t"), 0.5)
+    r.update(1)
+    assert(r.done())
+
+test "mover y desvanecer entidades"
+    let e = scene.Entity(x: 0, y: 0)
+    var s = Sequence()
+    s.move(e, 100, 50, 1, tween.linear).fade(e, 0, 1, tween.linear)
+    s.update(1)
+    assert_eq(e.x, 100.0)
+    assert_eq(e.y, 50.0)
+    s.update(0.5)
+    assert_eq(e.alpha, 0.5)

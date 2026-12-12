@@ -1,0 +1,435 @@
+## anim — animaciones de sprites fluidas: estados, transiciones, eventos y estiramiento.
+##
+##     use anim
+##     var heroe = anim.Animator(game.load_image("heroe.png"), 32, 32)   // hoja en rejilla
+##     heroe.add("quieto", row: 0, frames: 4, fps: 6)
+##     heroe.add("correr", row: 1, frames: 6, fps: 12)
+##     heroe.add("saltar", row: 2, frames: 3, fps: 10, looped: false, next: "caer")
+##     heroe.on_frame("correr", 2, sonido_paso)
+##     // cada fotograma:
+##     heroe.play("correr")              // si ya está sonando, sigue (no reinicia)
+##     heroe.update(dt)
+##     heroe.draw(x, y, scale: 2, flip_x: mira_izquierda, origin_y: 1)
+##
+## Qué lo hace fluido aunque la animación tenga pocos fotogramas:
+##   * Fundido entre fotogramas (blend): en la última parte de cada fotograma el
+##     siguiente aparece poco a poco encima. 0 = cortes secos (pixel art puro), 1 = fundido
+##     continuo. Por defecto 0.35.
+##   * Fundido entre animaciones (fade): al cambiar de "correr" a "saltar" la anterior se
+##     desvanece en 0,08 s en vez de cortar de golpe.
+##   * Tiempo continuo: el fotograma se calcula del tiempo exacto (no de contar
+##     fotogramas del juego), así va igual a 30, 60 o 144 FPS, con duración propia por
+##     fotograma si la hoja la trae (Aseprite).
+##   * Estiramiento y aplastamiento (squash): un muelle amortiguado que deforma el sprite
+##     y vuelve solo (aterrizar, saltar, recibir un golpe).
+
+use game
+use json
+use fs
+use path
+use math
+
+## Un fotograma: el rectángulo en la imagen (sx, sy, sw, sh), cuánto dura y, si la hoja
+## está recortada (atlas), dónde va ese rectángulo dentro del cuadro completo (fw x fh).
+struct Frame
+    sx: f64
+    sy: f64
+    sw: f64
+    sh: f64
+    dur: f64 = 0.1
+    ox: f64 = 0
+    oy: f64 = 0
+    fw: f64 = 0
+    fh: f64 = 0
+
+## Una animación con nombre.
+class Clip
+    name: str
+    frames: [Frame]
+    looped: bool = true
+    pingpong: bool = false
+    next: str = ""
+    speed: f64 = 1
+    _ev_frame: [i64]
+    _ev_fn: [fn()]
+    // caché: fin acumulado de cada paso de una vuelta (se rehace si cambian los fotogramas)
+    _ends: [f64]
+    _total: f64 = 0
+    _cn: i64 = -1
+    _cpp: bool = false
+
+    ## Duración de una vuelta completa (en ida y vuelta, ida + vuelta sin repetir extremos).
+    fn length(self) -> f64
+        self._cache()
+        return self._total
+
+    ## Vuelve a calcular los tiempos tras cambiar a mano la duración (`dur`) de un fotograma.
+    ## (Añadir o quitar fotogramas se detecta solo.)
+    fn refresh(self) => self._cn = -1
+
+    fn _cache(self)
+        if self._cn == self.frames.len and self._cpp == self.pingpong => return
+        self._cn = self.frames.len
+        self._cpp = self.pingpong
+        self._ends.clear()
+        var t = 0.0
+        for s in 0..self.steps()
+            t += self.frames[self.frame_at(s)].dur
+            self._ends.push(t)
+        self._total = t
+
+    ## Número de pasos de una vuelta (ida y vuelta: 0 1 2 3 2 1).
+    fn steps(self) -> i64 => self.frames.len * 2 - 2 if self.pingpong and self.frames.len > 2 else self.frames.len
+    ## Fotograma que corresponde a un paso.
+    fn frame_at(self, step: i64) -> i64 => step if step < self.frames.len else self.frames.len * 2 - 2 - step
+
+class Animator
+    image: game.Image
+    ## Velocidad de todas las animaciones (1 normal, 2 el doble de rápido).
+    speed: f64 = 1
+    ## Fundido entre fotogramas: 0 = cortes secos, 1 = continuo.
+    blend: f64 = 0.35
+    ## Segundos de fundido al cambiar de animación (0 = corte seco).
+    fade: f64 = 0.08
+    clips: [Clip]
+    _fw: f64 = 0
+    _fh: f64 = 0
+    _cur: i64 = -1
+    _t: f64 = 0
+    _prev: i64 = -1
+    _prev_t: f64 = 0
+    _xf: f64 = 0
+    _xf_dur: f64 = 0
+    _done: bool = false
+    _last_step: i64 = -1
+    // estiramiento: muelle amortiguado
+    _sq: f64 = 0
+    _sq_v: f64 = 0
+    // resultado de _pos (sin reservar memoria): paso, fotograma y fracción
+    _ps: i64 = 0
+    _pf: i64 = 0
+    _pk: f64 = 0
+
+    init(image: game.Image, frame_w: f64 = 0, frame_h: f64 = 0)
+        self.image = image
+        self._fw = frame_w if frame_w > 0 else image.w as f64
+        self._fh = frame_h if frame_h > 0 else image.h as f64
+
+    fn _find(self, name: str) -> i64
+        for i in 0..self.clips.len
+            if self.clips[i].name == name => return i
+        return -1
+
+    ## Añade una animación tomada de una fila de la hoja (fotogramas de frame_w x frame_h).
+    ## durations: duración de cada fotograma en segundos (si no, 1/fps para todos).
+    fn add(self, name: str, row: i64 = 0, frames: i64 = 1, fps: f64 = 10, col: i64 = 0, looped: bool = true,
+           pingpong: bool = false, next: str = "", durations: [f64] = []) -> Clip
+        requires frames > 0, "anim.add: una animación necesita al menos 1 fotograma"
+        requires fps > 0, "anim.add: fps debe ser mayor que 0"
+        let porfila = max(1, (self.image.w as f64 / self._fw) as i64)
+        var c = Clip(name, looped: looped, pingpong: pingpong, next: next)
+        for i in 0..frames
+            let k = col + i
+            let fx = (k % porfila) as f64 * self._fw
+            let fy = (row + k / porfila) as f64 * self._fh
+            let d = durations[i] if i < durations.len else 1.0 / fps
+            c.frames.push(Frame(fx, fy, self._fw, self._fh, d, 0, 0, self._fw, self._fh))
+        self._put(c)
+        return c
+
+    ## Añade una animación con fotogramas ya hechos (de un atlas).
+    fn add_frames(self, name: str, frames: [Frame], looped: bool = true, pingpong: bool = false, next: str = "") -> Clip
+        requires frames.len > 0, "anim.add_frames: hace falta al menos 1 fotograma"
+        var c = Clip(name, frames: frames, looped: looped, pingpong: pingpong, next: next)
+        self._put(c)
+        return c
+
+    fn _put(self, c: Clip)
+        let i = self._find(c.name)
+        if i >= 0
+            self.clips[i] = c
+        else
+            self.clips.push(c)
+
+    ## Llama a `f` cada vez que la animación `name` llega al fotograma `frame` (pasos,
+    ## golpes, disparos). Aunque el juego vaya a tirones no se salta ningún aviso.
+    fn on_frame(self, name: str, frame: i64, f: fn())
+        let i = self._find(name)
+        if i < 0 => panic("anim.on_frame: no hay ninguna animación llamada '$name' (añádela antes con add)")
+        self.clips[i]._ev_frame.push(frame)
+        self.clips[i]._ev_fn.push(f)
+
+    ## Pone una animación. Si ya está sonando no la reinicia (puedes llamarlo en cada
+    ## fotograma); restart: true la empieza de nuevo. fade: segundos de fundido (< 0 = el
+    ## del animador).
+    fn play(self, name: str, restart: bool = false, fade: f64 = -1)
+        let i = self._find(name)
+        if i < 0 => panic("anim.play: no hay ninguna animación llamada '$name' (las que hay: $(self.names().join(", ")))")
+        if i == self._cur and not restart => return
+        let f = self.fade if fade < 0 else fade
+        if self._cur >= 0 and f > 0 and i != self._cur
+            self._prev = self._cur
+            self._prev_t = self._t
+            self._xf = 0
+            self._xf_dur = f
+        self._cur = i
+        self._t = 0
+        self._done = false
+        self._last_step = -1
+
+    ## Nombres de las animaciones.
+    fn names(self) -> [str]
+        var out: [str] = []
+        for c in self.clips => out.push(c.name)
+        return out
+
+    ## Animación que suena ahora ("" si ninguna).
+    fn current(self) -> str => self.clips[self._cur].name if self._cur >= 0 else ""
+    ## Fotograma actual (0..n-1).
+    fn frame(self) -> i64
+        if self._cur < 0 => return 0
+        self._pos(self.clips[self._cur], self._t)
+        return self._pf
+    ## ¿Terminó una animación sin bucle?
+    fn done(self) -> bool => self._done
+
+    ## Estira (amount > 0: más alto y estrecho) o aplasta (amount < 0: más bajo y ancho) el
+    ## sprite; vuelve solo a su forma con un pequeño rebote. Para saltar: squash(0.25);
+    ## al aterrizar: squash(-0.3).
+    fn squash(self, amount: f64) => self._sq = clamp(amount, -0.9, 0.9)
+
+    # Paso, fotograma y fracción para un tiempo t, en _ps, _pf y _pk. Usa la tabla de
+    # tiempos acumulados del clip y una búsqueda binaria: no reserva memoria ni suma
+    # duraciones en cada llamada.
+    fn _pos(self, c: Clip, t: f64)
+        c._cache()
+        let total = c._total
+        let n = c._ends.len
+        var tt = t
+        if c.looped
+            tt = t % total if total > 0 else 0.0
+            if tt < 0 => tt += total
+        elif tt >= total
+            self._ps = n - 1
+            self._pf = c.frame_at(n - 1)
+            self._pk = 0
+            return
+        var lo = 0
+        var hi = n - 1
+        while lo < hi
+            let mid = (lo + hi) / 2
+            if tt < c._ends[mid]
+                hi = mid
+            else
+                lo = mid + 1
+        let fin = c._ends[lo]
+        let ini = c._ends[lo - 1] if lo > 0 else 0.0
+        self._ps = lo
+        self._pf = c.frame_at(lo)
+        self._pk = (tt - ini) / (fin - ini) if fin > ini else 0.0
+
+    ## Avanza `dt` segundos (llámalo cada fotograma).
+    fn update(self, dt: f64)
+        // muelle del estiramiento (amortiguado, igual a cualquier FPS)
+        if self._sq != 0 or self._sq_v != 0
+            var resto = dt
+            while resto > 0
+                let h = min(resto, 1.0 / 240)
+                self._sq_v += (-260 * self._sq - 18 * self._sq_v) * h
+                self._sq += self._sq_v * h
+                resto -= h
+            if self._sq.abs() < 0.0005 and self._sq_v.abs() < 0.005
+                self._sq = 0
+                self._sq_v = 0
+        if self._prev >= 0
+            self._xf += dt
+            self._prev_t += dt * self.speed * self.clips[self._prev].speed
+            if self._xf >= self._xf_dur => self._prev = -1
+        if self._cur < 0 => return
+        let c = self.clips[self._cur]
+        let antes = self._t
+        self._t += dt * self.speed * c.speed
+        // avisos de fotograma: todos los pasos atravesados desde la última vez
+        if c._ev_frame.len > 0
+            let total = c.length()
+            let vueltas_antes = (antes / total).floor() if c.looped and total > 0 else 0.0
+            let vueltas_ahora = (self._t / total).floor() if c.looped and total > 0 else 0.0
+            self._pos(c, self._t)
+            let paso = self._ps
+            let pasos = c.steps()
+            var desde = self._last_step + 1
+            var hasta = paso + (vueltas_ahora - vueltas_antes) as i64 * pasos
+            if self._last_step < 0 => desde = 0
+            var s = desde
+            while s <= hasta and s - desde < pasos * 4
+                let f = c.frame_at(s % pasos)
+                for k in 0..c._ev_frame.len
+                    if c._ev_frame[k] == f
+                        let cb = c._ev_fn[k]
+                        cb()
+                s += 1
+            self._last_step = paso
+        if not c.looped and self._t >= c.length()
+            if not self._done
+                self._done = true
+                if c.next != "" => self.play(c.next)
+
+    fn _draw_clip(self, c: Clip, t: f64, x: f64, y: f64, sx: f64, sy: f64, rotation: f64, flip_x: bool, flip_y: bool,
+                  tint: u32, origin_x: f64, origin_y: f64, alpha: f64)
+        self._pos(c, t)
+        let paso = self._ps
+        let frac = self._pk
+        let fr = c.frames[self._pf]
+        self._draw_frame(fr, x, y, sx, sy, rotation, flip_x, flip_y, tint, origin_x, origin_y, alpha)
+        // fundido con el siguiente fotograma en la última parte de éste
+        if self.blend <= 0 => return
+        var sig = paso + 1
+        if sig >= c.steps()
+            if not c.looped => return
+            sig = 0
+        let w = clamp(self.blend, 0.0, 1.0)
+        var k = (frac - (1 - w)) / w
+        if k <= 0 => return
+        k = k * k * (3 - 2 * k)                    # suave al empezar y al acabar
+        let fr2 = c.frames[c.frame_at(sig)]
+        self._draw_frame(fr2, x, y, sx, sy, rotation, flip_x, flip_y, tint, origin_x, origin_y, alpha * k)
+
+    fn _draw_frame(self, fr: Frame, x: f64, y: f64, sx: f64, sy: f64, rotation: f64, flip_x: bool, flip_y: bool,
+                   tint: u32, origin_x: f64, origin_y: f64, alpha: f64)
+        if alpha <= 0.002 => return
+        let fw = fr.fw if fr.fw > 0 else fr.sw
+        let fh = fr.fh if fr.fh > 0 else fr.sh
+        // el origen se da en el cuadro completo; si la hoja está recortada, se pasa al trozo
+        let ox = (fw - fr.ox - fr.sw) if flip_x else fr.ox
+        let oy = (fh - fr.oy - fr.sh) if flip_y else fr.oy
+        let ux = (origin_x * fw - ox) / fr.sw
+        let uy = (origin_y * fh - oy) / fr.sh
+        let a = ((tint & 255) as f64 * alpha) as u32
+        game.lich_cv_image_ex2(self.image.id, fr.sx, fr.sy, fr.sw, fr.sh, x, y, fr.sw * sx, fr.sh * sy, rotation,
+                               flip_x, flip_y, (tint & 0xFFFFFF00) | a, ux, uy)
+
+    ## Dibuja el fotograma actual en (x, y), que es el "origen" del sprite (por defecto su
+    ## centro; con origin_y: 1, sus pies). Incluye los fundidos y el estiramiento.
+    fn draw(self, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false, flip_y: bool = false,
+            tint: u32 = 0xFFFFFFFF, origin_x: f64 = 0.5, origin_y: f64 = 0.5)
+        if self._cur < 0 => return
+        // estiramiento conservando el área aproximada
+        let sy = scale * (1 + self._sq)
+        let sx = scale / (1 + self._sq)
+        var k = 1.0
+        if self._prev >= 0
+            k = clamp(self._xf / max(self._xf_dur, 0.0001), 0.0, 1.0)
+            k = k * k * (3 - 2 * k)
+            self._draw_clip(self.clips[self._prev], self._prev_t, x, y, sx, sy, rotation, flip_x, flip_y, tint, origin_x, origin_y, 1.0)
+        self._draw_clip(self.clips[self._cur], self._t, x, y, sx, sy, rotation, flip_x, flip_y, tint, origin_x, origin_y, k)
+
+## Carga un atlas exportado por Aseprite (JSON "hash" o "array", con etiquetas) o por
+## TexturePacker. Cada etiqueta (frameTag) se convierte en una animación con su nombre y
+## sus duraciones; si no hay etiquetas, todo es una animación llamada "default". La imagen
+## se busca junto al JSON (meta.image).
+fn from_aseprite(json_path: str) -> Animator
+    if not fs.exists(json_path) => panic("anim.from_aseprite: no existe el archivo '$json_path'")
+    let doc = json.parse(fs.read(json_path))
+    if not doc.has("frames") => panic("anim.from_aseprite: '$json_path' no parece un atlas de Aseprite/TexturePacker (no tiene \"frames\")")
+    let meta = doc.get("meta")
+    let img_rel = meta.get("image").str_or("")
+    if img_rel == "" => panic("anim.from_aseprite: el JSON no dice qué imagen usa (meta.image)")
+    let img = game.load_image(path.join(path.dir(json_path), img_rel))
+    if not img.ok() => panic("anim.from_aseprite: no se pudo cargar la imagen '$img_rel'")
+    let fs_json = doc.get("frames")
+    var lista: [Frame] = []
+    let n = fs_json.len() if fs_json.is_array() else fs_json.keys_list().len
+    let claves = fs_json.keys_list() if fs_json.is_object() else []
+    for i in 0..n
+        let f = fs_json.at(i) if fs_json.is_array() else fs_json.get(claves[i])
+        let r = f.get("frame")
+        let src = f.get("spriteSourceSize")
+        let size = f.get("sourceSize")
+        let w = r.get("w").as_float()
+        let h = r.get("h").as_float()
+        lista.push(Frame(r.get("x").as_float(), r.get("y").as_float(), w, h,
+                         f.get("duration").int_or(100) as f64 / 1000,
+                         src.get("x").as_float() if src.is_object() else 0.0,
+                         src.get("y").as_float() if src.is_object() else 0.0,
+                         size.get("w").as_float() if size.is_object() else w,
+                         size.get("h").as_float() if size.is_object() else h))
+    var a = Animator(img, lista[0].fw if lista.len > 0 else 0.0, lista[0].fh if lista.len > 0 else 0.0)
+    let tags = meta.get("frameTags")
+    if tags.is_array() and tags.len() > 0
+        for t in 0..tags.len()
+            let tag = tags.at(t)
+            let desde = tag.get("from").as_int()
+            let hasta = tag.get("to").as_int()
+            let dir = tag.get("direction").str_or("forward")
+            var fr: [Frame] = []
+            if dir == "reverse"
+                var k = hasta
+                while k >= desde
+                    fr.push(lista[k])
+                    k -= 1
+            else
+                for k in desde..=hasta => fr.push(lista[k])
+            a.add_frames(tag.get("name").str_or("tag$t"), fr, pingpong: dir == "pingpong")
+    else
+        a.add_frames("default", lista)
+    return a
+
+var _avisos = 0
+fn _aviso() => _avisos += 1
+
+fn _hoja_prueba() -> Animator
+    // sin ventana no hay imagen real: basta con sus medidas
+    var a = Animator(game.Image(0, 64, 16), 16, 16)
+    a.add("andar", frames: 4, fps: 10)
+    a.add("golpe", frames: 3, fps: 10, looped: false, next: "andar")
+    a.add("respirar", frames: 3, fps: 10, pingpong: true)
+    return a
+
+test "tiempo continuo, bucle e ida y vuelta"
+    var a = _hoja_prueba()
+    a.play("andar")
+    a.update(0.25)
+    assert_eq(a.frame(), 2)
+    a.update(0.2)                          // 0.45 s -> fotograma 0 de la segunda vuelta
+    assert_eq(a.frame(), 0)
+    a.play("respirar", fade: 0)
+    assert_eq(a.clips[2].steps(), 4)       // 0 1 2 1
+    a.update(0.35)
+    assert_eq(a.frame(), 1)                // vuelta: paso 3 = fotograma 1
+
+test "sin bucle y transición automática"
+    var a = _hoja_prueba()
+    a.play("golpe")
+    a.update(0.31)
+    assert(a.done() or a.current() == "andar")
+    assert_eq(a.current(), "andar")
+
+test "avisos de fotograma sin saltarse ninguno"
+    var a = _hoja_prueba()
+    _avisos = 0
+    a.on_frame("andar", 2, _aviso)
+    a.play("andar")
+    a.update(1.05)                         // un tirón de más de dos vueltas de golpe
+    assert_eq(_avisos, 3)
+    for i in 0..60 => a.update(1.0 / 60)   // otra vuelta y media a 60 FPS
+    assert_eq(_avisos, 5)
+
+test "estiramiento vuelve solo"
+    var a = _hoja_prueba()
+    a.squash(0.3)
+    for i in 0..120 => a.update(1.0 / 60)
+    assert_eq(a._sq, 0.0)
+
+test "tiempos precalculados: duraciones distintas, refresh y un solo fotograma"
+    var a = _hoja_prueba()
+    var c = a.add("raro", frames: 3, durations: [0.1, 0.3, 0.1])
+    a.play("raro", fade: 0)
+    a.update(0.35)
+    assert_eq(a.frame(), 1)                // 0.1 .. 0.4 es el fotograma 1
+    c.frames[1].dur = 0.05
+    c.refresh()                            // al cambiar una duración a mano
+    assert_eq(c.length(), 0.25)
+    a.add("uno", frames: 1, pingpong: true)
+    a.play("uno", fade: 0)
+    a.update(3.7)
+    assert_eq(a.frame(), 0)

@@ -1,0 +1,148 @@
+## loc — textos en varios idiomas.
+##
+##     use loc
+##     loc.load_dir("idiomas")                 // es.json, en.json, fr.json...
+##     loc.language("en")                      // o loc.language(loc.system_language())
+##     game.text(loc.t("menu.jugar"), 100, 100, 24, game.WHITE)
+##     loc.t("saludo", ["nombre", jugador])    // "¡Hola, {nombre}!"
+##     loc.plural("monedas", n)                // usa "monedas.one" o "monedas.other"; {n} = el número
+##
+## Cada idioma es un JSON con claves y textos. Las claves pueden ir anidadas, y se piden
+## con puntos ("menu.jugar"):
+##
+##     { "menu": { "jugar": "Jugar", "salir": "Salir" },
+##       "saludo": "¡Hola, {nombre}!",
+##       "monedas": { "one": "{n} moneda", "other": "{n} monedas" } }
+##
+## Si una clave falta en el idioma elegido se usa el de reserva (fallback, por defecto
+## el primero que se cargó) y, si tampoco está, la propia clave entre corchetes, para que
+## se vea en pantalla lo que falta traducir.
+
+use json
+use fs
+use path
+use os
+
+var _langs: [str] = []
+var _keys: [[str]] = []
+var _vals: [[str]] = []
+var _actual = -1
+var _reserva = -1
+var _faltan: [str] = []
+
+fn _lang_index(code: str) -> i64
+    for i in 0.._langs.len
+        if _langs[i] == code => return i
+    return -1
+
+fn _flatten(v: json.Value, prefix: str, ks: *[str], vs: *[str])
+    if v.is_object()
+        for k in v.keys_list() => _flatten(v.get(k), (prefix + "." + k) if prefix != "" else k, ks, vs)
+    else
+        ks.push(prefix)
+        vs.push(v.as_str())
+
+## Añade un idioma desde un texto JSON.
+fn load_json(code: str, text: str)
+    let v = json.parse(text)
+    if not v.is_object() => panic("loc: el JSON del idioma '$code' debe ser un objeto { \"clave\": \"texto\" }")
+    var ks: [str] = []
+    var vs: [str] = []
+    _flatten(v, "", &ks, &vs)
+    let i = _lang_index(code)
+    if i >= 0
+        _keys[i] = ks
+        _vals[i] = vs
+    else
+        _langs.push(code)
+        _keys.push(ks)
+        _vals.push(vs)
+        if _reserva < 0 => _reserva = _langs.len - 1
+        if _actual < 0 => _actual = _langs.len - 1
+
+## Añade un idioma desde un archivo (es.json -> código "es" si no se da otro).
+fn load(file: str, code: str = "")
+    if not fs.exists(file) => panic("loc.load: no existe el archivo '$file'")
+    load_json(code if code != "" else path.stem(file), fs.read(file))
+
+## Carga todos los .json de una carpeta (cada uno es un idioma con el nombre del archivo).
+fn load_dir(dir: str)
+    if not fs.exists(dir) => panic("loc.load_dir: no existe la carpeta '$dir'")
+    var nombres = fs.list(dir)
+    nombres.sort()
+    for n in nombres
+        if n.ends_with(".json") => load(path.join(dir, n))
+
+## Idioma activo.
+fn language(code: str)
+    let i = _lang_index(code)
+    if i < 0 => panic("loc.language: no hay textos para el idioma '$code' (cargados: $(_langs.join(", ")))")
+    _actual = i
+## Idioma de reserva para las claves que falten.
+fn fallback(code: str)
+    let i = _lang_index(code)
+    if i < 0 => panic("loc.fallback: el idioma '$code' no está cargado")
+    _reserva = i
+fn current() -> str => _langs[_actual] if _actual >= 0 else ""
+fn languages() -> [str] => _langs
+
+## Idioma del sistema ("es", "en"...), o "" si no se sabe.
+fn system_language() -> str
+    var l = os.env("LANG")
+    if l == "" => l = os.env("LC_ALL")
+    if l == "" and os.is_windows() => l = lich_os_ui_lang()
+    if l.len >= 2 => return l[..2].lower()
+    return ""
+extern fn lich_os_ui_lang() -> str
+
+fn _get(i: i64, key: str) -> str
+    if i < 0 => return ""
+    let ks = _keys[i]
+    for k in 0..ks.len
+        if ks[k] == key => return _vals[i][k]
+    return ""
+
+fn _raw(key: str) -> str
+    var s = _get(_actual, key)
+    if s == "" and _reserva != _actual => s = _get(_reserva, key)
+    if s == ""
+        if not (key in _faltan) => _faltan.push(key)
+        return "[" + key + "]"
+    return s
+
+## Texto de una clave. params: pares nombre, valor que sustituyen {nombre} en el texto.
+fn t(key: str, params: [str] = []) -> str
+    var s = _raw(key)
+    var i = 0
+    while i + 1 < params.len
+        s = s.replace("\{" + params[i] + "\}", params[i + 1])
+        i += 2
+    return s
+
+## Plural: busca "clave.zero" (si n es 0 y existe), "clave.one" (n == 1) o "clave.other",
+## y sustituye {n} por el número.
+fn plural(key: str, n: i64, params: [str] = []) -> str
+    var k = key + ".other"
+    if n == 1 => k = key + ".one"
+    if n == 0 and _get(_actual, key + ".zero") != "" => k = key + ".zero"
+    var p = params.clone()
+    p.push("n")
+    p.push("$n")
+    return t(k, p)
+
+## Claves que se han pedido y no estaban traducidas (para revisar antes de publicar).
+fn missing() -> [str] => _faltan
+
+test "idiomas, anidado, parámetros, plurales y reserva"
+    load_json("es", r"""{"menu": {"jugar": "Jugar"}, "saludo": "¡Hola, {nombre}!", "monedas": {"one": "{n} moneda", "other": "{n} monedas", "zero": "sin monedas"}}""")
+    load_json("en", r"""{"menu": {"jugar": "Play"}, "monedas": {"one": "{n} coin", "other": "{n} coins"}}""")
+    assert_eq(t("menu.jugar"), "Jugar")
+    assert_eq(t("saludo", ["nombre", "Ana"]), "¡Hola, Ana!")
+    assert_eq(plural("monedas", 3), "3 monedas")
+    assert_eq(plural("monedas", 0), "sin monedas")
+    language("en")
+    assert_eq(t("menu.jugar"), "Play")
+    assert_eq(plural("monedas", 1), "1 coin")
+    assert_eq(t("saludo", ["nombre", "Ana"]), "¡Hola, Ana!")     // falta en inglés: se usa el español
+    assert_eq(t("no.existe"), "[no.existe]")
+    assert("no.existe" in missing())

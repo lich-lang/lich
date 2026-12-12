@@ -1,0 +1,144 @@
+## profile — perfilador integrado: cuánto cuesta cada parte de tu programa en cada fotograma.
+##
+##     use profile
+##
+##     fn actualizar(dt: f32)
+##         let z = profile.zone("fisica")
+##         defer z.end()
+##         // ... física ...
+##
+##     // en el bucle del juego, una vez por fotograma:
+##     profile.frame()               // scene.run lo hace solo
+##     game.draw_profile(10, 10)     // barras con los ms de cada zona (módulo game)
+##     print(profile.report())       // tabla: media, p99, % del fotograma, llamadas
+##
+## Una zona mide desde profile.zone("nombre") hasta .end(); pueden anidarse (el tiempo de
+## la de fuera incluye el de la de dentro) y repetirse varias veces en un fotograma (se
+## suman). Las estadísticas usan los últimos 240 fotogramas. Medir cuesta muy poco (dos
+## lecturas del reloj y una búsqueda por nombre); con `profile.enabled = false` no cuesta
+## casi nada.
+
+cinclude "lich_rt.h"
+extern fn lich_time_now() -> f64
+extern fn lich_prof_id(name: str) -> i64
+extern fn lich_prof_add(id: i64, secs: f64)
+extern fn lich_prof_frame()
+extern fn lich_prof_reset()
+extern fn lich_prof_count() -> i64
+extern fn lich_prof_frames() -> i64
+extern fn lich_prof_name(i: i64) -> str
+extern fn lich_prof_avg(i: i64) -> f64
+extern fn lich_prof_p99(i: i64) -> f64
+extern fn lich_prof_last(i: i64) -> f64
+extern fn lich_prof_calls(i: i64) -> f64
+extern fn lich_prof_total(i: i64) -> f64
+extern fn lich_prof_total_calls(i: i64) -> i64
+extern fn lich_prof_frame_avg() -> f64
+extern fn lich_prof_frame_p99() -> f64
+
+use text
+
+## Si es false, zone() y frame() no miden nada (para dejar las zonas en el código de la
+## versión final sin que cuesten).
+var enabled = true
+
+## Un tramo de código que se está midiendo. Ciérralo con .end() (lo más cómodo: `defer z.end()`).
+struct Zone
+    id: i64
+    t0: f64
+
+    ## Termina el tramo y suma su tiempo a su zona.
+    fn end(self)
+        if self.id >= 0 => lich_prof_add(self.id, lich_time_now() - self.t0)
+
+## Empieza a medir la zona `name`.
+fn zone(name: str) -> Zone
+    if not enabled => return Zone(-1, 0)
+    if name == "" => panic("profile.zone: la zona necesita un nombre, por ejemplo profile.zone(\"fisica\")")
+    return Zone(lich_prof_id(name), lich_time_now())
+
+## Cierra el fotograma actual y empieza otro. Llámalo una vez por vuelta del bucle.
+fn frame()
+    if enabled => lich_prof_frame()
+
+## Olvida todas las zonas y medidas.
+fn reset() => lich_prof_reset()
+
+## Fotogramas cerrados con frame() desde el principio.
+fn frames() -> i64 => lich_prof_frames()
+
+## Nombres de las zonas, en el orden en que aparecieron.
+fn zones() -> [str]
+    var out: [str] = []
+    for i in 0..lich_prof_count() => out.push(lich_prof_name(i))
+    return out
+
+# Acceso por posición (para game.draw_profile, sin crear listas en cada fotograma).
+fn _count() -> i64 => lich_prof_count()
+fn _name(i: i64) -> str => lich_prof_name(i)
+fn _ms(i: i64) -> f64 => lich_prof_avg(i)
+
+fn _find(name: str) -> i64
+    for i in 0..lich_prof_count()
+        if lich_prof_name(i) == name => return i
+    return -1
+
+## Milisegundos por fotograma de una zona (media de los últimos 240). 0 si no existe.
+fn ms(name: str) -> f64 => lich_prof_avg(_find(name))
+## Percentil 99 de los milisegundos por fotograma de una zona (sus peores fotogramas).
+fn p99_ms(name: str) -> f64 => lich_prof_p99(_find(name))
+## Milisegundos de una zona en el último fotograma cerrado.
+fn last_ms(name: str) -> f64 => lich_prof_last(_find(name))
+## Veces que se abre la zona por fotograma (media).
+fn calls(name: str) -> f64 => lich_prof_calls(_find(name))
+## Milisegundos totales de una zona desde el principio (útil sin fotogramas, en programas de consola).
+fn total_ms(name: str) -> f64 => lich_prof_total(_find(name))
+## Duración media de un fotograma completo (entre dos llamadas a frame()).
+fn frame_ms() -> f64 => lich_prof_frame_avg()
+## Percentil 99 de la duración de un fotograma.
+fn frame_p99_ms() -> f64 => lich_prof_frame_p99()
+
+## Tabla con todas las zonas: ms medios y p99 por fotograma, % del fotograma, llamadas por
+## fotograma y total desde el principio.
+fn report() -> str
+    var filas: [[str]] = [["zona", "ms/fotograma", "p99", "% fotograma", "llamadas", "total"]]
+    let f = lich_prof_frame_avg()
+    for i in 0..lich_prof_count()
+        let avg = lich_prof_avg(i)
+        let pct = "{avg / f * 100:.1} %" if f > 0 else "—"
+        filas.push([lich_prof_name(i), "{avg:.3}", "{lich_prof_p99(i):.3}", pct, "{lich_prof_calls(i):.1}",
+                    "{lich_prof_total(i):.1} ms ({lich_prof_total_calls(i)}×)"])
+    let pie = "fotograma: {f:.3} ms de media, {lich_prof_frame_p99():.3} ms p99 ({lich_prof_frames()} fotogramas)"
+    return text.table(filas) + "\n" + pie
+
+test "zonas y fotogramas"
+    reset()
+    for k in 0..3
+        let z = zone("a")
+        var s = 0
+        for i in 0..20000 => s += i
+        let w = zone("b")
+        w.end()
+        let w2 = zone("b")
+        w2.end()
+        z.end()
+        frame()
+    assert_eq(frames(), 3)
+    assert_eq(zones(), ["a", "b"])
+    assert(ms("a") > 0)
+    assert(ms("a") >= ms("b"))
+    assert(p99_ms("a") >= ms("a") * 0.5)
+    assert_eq(calls("b"), 2.0)
+    assert(total_ms("a") > 0)
+    assert_eq(ms("no existe"), 0.0)
+    assert(report().contains("ms/fotograma"))
+
+test "desactivado"
+    reset()
+    enabled = false
+    let z = zone("x")
+    z.end()
+    frame()
+    enabled = true
+    assert_eq(zones().len, 0)
+    assert_eq(frames(), 0)

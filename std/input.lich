@@ -1,0 +1,269 @@
+## input — controles por acciones: el juego pregunta por "saltar", no por la barra
+## espaciadora, y el jugador puede cambiar las teclas y botones (y se guardan).
+##
+##     use input
+##     input.bind("saltar", game.KEY_SPACE, game.PAD_A)
+##     input.bind("saltar", game.KEY_W)                       // varias teclas por acción
+##     input.bind_axis("mover_x", game.KEY_LEFT, game.KEY_RIGHT, game.AXIS_LX)
+##     // en el bucle:
+##     if input.pressed("saltar") => saltar()
+##     x += input.axis("mover_x") * 200 * dt                   // teclado y stick juntos
+##
+## Varios jugadores: cada uno usa su mando (player: 0, 1, 2, 3); el teclado y el ratón son
+## del jugador 0. Para cambiar un control desde el juego: input.listen("saltar") y, en cada
+## fotograma, input.listening() hasta que devuelva false.
+
+use game
+use json
+use fs
+
+## Un control asignado a una acción.
+struct Binding
+    action: str
+    kind: i64              # 0 tecla, 1 botón de mando, 2 botón de ratón
+    code: i64
+    player: i64 = 0
+
+## Un eje: dos teclas (negativa y positiva) y un eje de mando.
+struct AxisBinding
+    name: str
+    neg: i64
+    pos: i64
+    pad_axis: i64 = -1
+    deadzone: f64 = 0.2
+    invert: bool = false
+    player: i64 = 0
+
+var _binds: [Binding] = []
+var _axes: [AxisBinding] = []
+var _esperando = ""
+var _esperando_jugador = 0
+var _esperando_reemplazar = true
+var _esperando_frame: i64 = -1
+
+## Asigna a una acción una tecla, un botón de mando y/o un botón de ratón (-1 = ninguno).
+## Llamarlo varias veces añade más controles a la misma acción.
+fn bind(action: str, key: i64 = -1, button: i64 = -1, mouse: i64 = -1, player: i64 = 0)
+    requires action != "", "input.bind: la acción necesita un nombre, por ejemplo \"saltar\""
+    if key >= 0 => _binds.push(Binding(action, 0, key, player))
+    if button >= 0 => _binds.push(Binding(action, 1, button, player))
+    if mouse >= 0 => _binds.push(Binding(action, 2, mouse, player))
+
+## Quita todos los controles de una acción.
+fn unbind(action: str, player: i64 = -1)
+    var quedan: [Binding] = []
+    for b in _binds
+        if not (b.action == action and (player < 0 or b.player == player)) => quedan.push(b)
+    _binds = quedan
+
+## Eje de -1 a 1 con dos teclas y un eje de mando (stick o gatillo). deadzone: lo que se
+## ignora alrededor del centro del stick (los sticks nunca vuelven a 0 exacto).
+fn bind_axis(name: str, neg_key: i64, pos_key: i64, pad_axis: i64 = -1, deadzone: f64 = 0.2, invert: bool = false, player: i64 = 0)
+    requires deadzone >= 0 and deadzone < 1, "input.bind_axis: deadzone debe estar entre 0 y 1"
+    var quedan: [AxisBinding] = []
+    for a in _axes
+        if not (a.name == name and a.player == player) => quedan.push(a)
+    quedan.push(AxisBinding(name, neg_key, pos_key, pad_axis, deadzone, invert, player))
+    _axes = quedan
+
+fn _estado(b: Binding, cual: i64) -> bool
+    // cual: 0 abajo, 1 recién pulsado, 2 recién soltado
+    match b.kind
+        0 =>
+            if b.player != 0 => return false
+            return game.key_down(b.code) if cual == 0 else (game.key_pressed(b.code) if cual == 1 else game.key_released(b.code))
+        1 =>
+            if cual == 0 => return game.pad_down(b.player, b.code)
+            if cual == 1 => return game.pad_pressed(b.player, b.code)
+            return _pad_released(b.player, b.code)
+        else =>
+            if b.player != 0 => return false
+            return game.mouse_down(b.code) if cual == 0 else (game.mouse_pressed(b.code) if cual == 1 else game.mouse_released(b.code))
+
+var _pad_antes: [i64] = [0, 0, 0, 0]
+var _pad_frame: i64 = -1
+var _pad_ahora: [i64] = [0, 0, 0, 0]
+// game no da "soltado" para mandos: se calcula guardando el estado del fotograma anterior
+fn _pad_released(player: i64, button: i64) -> bool
+    if _pad_frame != game.frame()
+        _pad_frame = game.frame()
+        for i in 0..4
+            _pad_antes[i] = _pad_ahora[i]
+            var m = 0
+            for bit in 0..16
+                if game.pad_down(i, 1 << bit) => m |= 1 << bit
+            _pad_ahora[i] = m
+    return (_pad_antes[player] & button) != 0 and (_pad_ahora[player] & button) == 0
+
+## ¿Está pulsada la acción?
+fn down(action: str, player: i64 = 0) -> bool
+    for b in _binds
+        if b.action == action and b.player == player and _estado(b, 0) => return true
+    return false
+## ¿Se pulsó en este fotograma?
+fn pressed(action: str, player: i64 = 0) -> bool
+    for b in _binds
+        if b.action == action and b.player == player and _estado(b, 1) => return true
+    return false
+## ¿Se soltó en este fotograma?
+fn released(action: str, player: i64 = 0) -> bool
+    for b in _binds
+        if b.action == action and b.player == player and _estado(b, 2) => return true
+    return false
+
+## Valor de un eje (-1..1). Si se usan a la vez teclas y stick, gana el que más empuja.
+fn axis(name: str, player: i64 = 0) -> f64
+    for a in _axes
+        if a.name != name or a.player != player => continue
+        var v = 0.0
+        if player == 0
+            if a.neg >= 0 and game.key_down(a.neg) => v -= 1
+            if a.pos >= 0 and game.key_down(a.pos) => v += 1
+        if a.pad_axis >= 0
+            var s = game.pad_axis(player, a.pad_axis) as f64
+            if a.invert => s = -s
+            // zona muerta con reescalado: fuera de ella el eje va de 0 a 1 sin saltos
+            let m = s.abs()
+            s = 0.0 if m <= a.deadzone else (m - a.deadzone) / (1 - a.deadzone) * (1.0 if s > 0 else -1.0)
+            if s.abs() > v.abs() => v = s
+        return clamp(v, -1.0, 1.0)
+    return 0
+
+## Empieza a esperar un control nuevo para `action`: la siguiente tecla, botón de mando o
+## botón de ratón que se pulse se le asigna (replace: true quita los que tenía). Escape
+## cancela.
+fn listen(action: str, player: i64 = 0, replace: bool = true)
+    _esperando = action
+    _esperando_jugador = player
+    _esperando_reemplazar = replace
+    _esperando_frame = game.frame()
+
+## ¿Sigue esperando? Llámalo en cada fotograma mientras enseñas "pulsa una tecla".
+fn listening() -> bool
+    if _esperando == "" => return false
+    if game.frame() == _esperando_frame => return true      // no contar la tecla con la que se abrió
+    if game.key_pressed(game.KEY_ESCAPE)
+        _esperando = ""
+        return false
+    var nuevo = Binding(_esperando, -1, 0, _esperando_jugador)
+    if _esperando_jugador == 0
+        for k in 1..256
+            if game.key_pressed(k)
+                nuevo = Binding(_esperando, 0, k, 0)
+                break
+        if nuevo.kind < 0
+            for m in 0..3
+                if game.mouse_pressed(m)
+                    nuevo = Binding(_esperando, 2, m, 0)
+                    break
+    if nuevo.kind < 0
+        for bit in 0..16
+            if game.pad_pressed(_esperando_jugador, 1 << bit)
+                nuevo = Binding(_esperando, 1, 1 << bit, _esperando_jugador)
+                break
+    if nuevo.kind < 0 => return true
+    if _esperando_reemplazar
+        // sólo se reemplazan los del mismo tipo (cambiar la tecla no borra el botón del mando)
+        var quedan: [Binding] = []
+        for b in _binds
+            if not (b.action == nuevo.action and b.player == nuevo.player and b.kind == nuevo.kind) => quedan.push(b)
+        _binds = quedan
+    _binds.push(nuevo)
+    _esperando = ""
+    return false
+
+## Texto para enseñar el control de una acción en pantalla ("Espacio", "A", "Clic izq.").
+fn describe(action: str, player: i64 = 0) -> str
+    var partes: [str] = []
+    for b in _binds
+        if b.action == action and b.player == player => partes.push(_nombre(b))
+    return partes.join(" / ")
+
+fn _nombre(b: Binding) -> str
+    if b.kind == 2 => return ["Clic izq.", "Clic der.", "Clic central"][clamp(b.code, 0, 2)]
+    if b.kind == 1
+        let nombres = ["Arriba", "Abajo", "Izquierda", "Derecha", "Start", "Back", "L3", "R3", "LB", "RB", "", "", "A", "B", "X", "Y"]
+        for i in 0..16
+            if b.code == 1 << i => return "Mando " + nombres[i]
+        return "Mando"
+    let c = b.code
+    if c >= 65 and c <= 90 => return chr(c)
+    if c >= 48 and c <= 57 => return chr(c)
+    if c >= 112 and c <= 123 => return "F$(c - 111)"
+    match c
+        32 => return "Espacio"
+        13 => return "Intro"
+        27 => return "Esc"
+        9 => return "Tab"
+        8 => return "Retroceso"
+        16 => return "Mayús"
+        17 => return "Ctrl"
+        18 => return "Alt"
+        37 => return "←"
+        38 => return "↑"
+        39 => return "→"
+        40 => return "↓"
+    return "Tecla $c"
+
+## Guarda los controles en un archivo JSON.
+fn save(path: str) -> bool
+    var lista = json.array()
+    for b in _binds
+        var o = json.object()
+        o.set("action", json.str(b.action))
+        o.set("kind", json.int(b.kind))
+        o.set("code", json.int(b.code))
+        o.set("player", json.int(b.player))
+        lista.push(o)
+    var raiz = json.object()
+    raiz.set("version", json.int(1))
+    raiz.set("bindings", lista)
+    return fs.write(path, raiz.pretty())
+
+## Carga los controles guardados (si el archivo no existe, deja los que hay y devuelve false).
+## Las acciones que no aparecen en el archivo conservan sus controles.
+fn load(path: str) -> bool
+    if not fs.exists(path) => return false
+    let raiz = json.parse(fs.read(path))
+    let lista = raiz.get("bindings")
+    if not lista.is_array() => return false
+    var nuevos: [Binding] = []
+    var acciones: [str] = []
+    for i in 0..lista.len()
+        let o = lista.at(i)
+        let b = Binding(o.get("action").as_str(), o.get("kind").as_int(), o.get("code").as_int(), o.get("player").as_int())
+        nuevos.push(b)
+        if not (b.action in acciones) => acciones.push(b.action)
+    var quedan: [Binding] = []
+    for b in _binds
+        if not (b.action in acciones) => quedan.push(b)
+    for b in nuevos => quedan.push(b)
+    _binds = quedan
+    return true
+
+## Olvida todos los controles y ejes.
+fn clear()
+    _binds.clear()
+    _axes.clear()
+
+test "acciones, varios controles y guardar/cargar"
+    clear()
+    bind("saltar", game.KEY_SPACE, game.PAD_A)
+    bind("saltar", game.KEY_W)
+    bind("disparar", mouse: game.MOUSE_LEFT)
+    assert_eq(describe("saltar"), "Espacio / Mando A / W")
+    assert_eq(describe("disparar"), "Clic izq.")
+    assert(not down("saltar"))                         // sin ventana nada está pulsado
+    let ruta = "_prueba_controles.json"
+    assert(save(ruta))
+    unbind("saltar")
+    assert_eq(describe("saltar"), "")
+    assert(load(ruta))
+    assert_eq(describe("saltar"), "Espacio / Mando A / W")
+    fs.remove(ruta)
+
+test "ejes"
+    clear()
+    bind_axis("mover_x", game.KEY_LEFT, game.KEY_RIGHT, game.AXIS_LX)
+    assert_eq(axis("mover_x"), 0.0)
+    assert_eq(axis("no_existe"), 0.0)

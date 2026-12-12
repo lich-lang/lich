@@ -1,0 +1,256 @@
+## res — gestor de recursos: caché, carga en segundo plano con pantalla de carga y
+## recarga en caliente.
+##
+##     use res
+##     let heroe = res.image("heroe.png")          // la segunda vez no se vuelve a cargar
+##     res.preload(["fondo.png", "musica.ogg", "nivel.json"])
+##     while not res.ready()                      // pantalla de carga
+##         res.update()
+##         game.clear(game.BLACK)
+##         game.rect(100, 300, 600 * res.progress(), 20, game.CYAN)
+##         game.present()
+##     res.hot_reload(true)                       // edita una imagen y se ve al momento
+##     // en el bucle:
+##     res.update()
+##     if res.changed("nivel.json") => cargar_nivel(res.data("nivel.json"))
+##
+## Las imágenes y los textos se leen y descodifican en otro hilo; el juego sólo sube a la
+## tarjeta gráfica las que ya están listas (unas pocas por fotograma, para no dar tirones).
+## Los sonidos se cargan de uno en uno en cada res.update(). La música (stream) no se
+## precarga: se lee mientras suena.
+
+use game
+use audio
+use fs
+use path
+use json
+use time
+
+extern fn lich_res_job(path: str, kind: i64) -> i64
+extern fn lich_res_state(id: i64) -> i64
+extern fn lich_res_pump(max: i64) -> i64
+extern fn lich_res_result(id: i64) -> i64
+extern fn lich_res_text(id: i64) -> str
+extern fn lich_cv_texture_replace(id: i64, path: str) -> bool
+extern fn lich_audio_replace(id: i64, path: str) -> bool
+
+const _IMG = 0
+const _SND = 1
+const _TXT = 2
+
+# Un recurso conocido: su ruta, tipo, id (imagen o sonido), contenido (texto) y fecha.
+struct _Item
+    path: str
+    kind: i64
+    id: i64 = 0
+    w: i64 = 0
+    h: i64 = 0
+    group: str = "efectos"
+    text: str = ""
+    job: i64 = 0
+    loaded: bool = false
+    failed: bool = false
+    mtime: i64 = 0
+    changed: bool = false
+
+var _items: [_Item] = []
+var _hot = false
+var _ultima_mirada = 0.0
+## Imágenes que se suben a la GPU por cada update (más = carga antes, menos = sin tirones).
+var uploads_per_frame = 4
+
+fn _find(p: str) -> i64
+    for i in 0.._items.len
+        if _items[i].path == p => return i
+    return -1
+
+fn _kind_of(p: str) -> i64
+    let e = path.ext(p).lower()
+    if e == "png" or e == "bmp" or e == "jpg" or e == "jpeg" or e == "gif" or e == "tif" or e == "tiff" => return _IMG
+    if e == "wav" or e == "ogg" => return _SND
+    return _TXT
+
+fn _need(p: str)
+    if not fs.exists(p) => panic("res: no existe el archivo '$p'")
+
+## Imagen (de la caché si ya se cargó).
+fn image(p: str) -> game.Image
+    var i = _find(p)
+    if i < 0
+        _need(p)
+        _items.push(_Item(p, _IMG, mtime: fs.modified(p)))
+        i = _items.len - 1
+    if not _items[i].loaded
+        _finish(i, true)
+    if _items[i].failed => panic("res.image: no se pudo cargar '$p' (¿es PNG, BMP o JPG?)")
+    return game.Image(_items[i].id, _items[i].w, _items[i].h)
+
+## Sonido corto (de la caché si ya se cargó).
+fn sound(p: str, group: str = "efectos") -> audio.Sound
+    var i = _find(p)
+    if i < 0
+        _need(p)
+        _items.push(_Item(p, _SND, group: group, mtime: fs.modified(p)))
+        i = _items.len - 1
+    if not _items[i].loaded => _finish(i, true)
+    if _items[i].failed => panic("res.sound: no se pudo cargar '$p'")
+    return audio.Sound(_items[i].id, audio._grupo(_items[i].group))
+
+## Contenido de un archivo de texto (de la caché si ya se leyó).
+fn text(p: str) -> str
+    var i = _find(p)
+    if i < 0
+        _need(p)
+        _items.push(_Item(p, _TXT, mtime: fs.modified(p)))
+        i = _items.len - 1
+    if not _items[i].loaded => _finish(i, true)
+    return _items[i].text
+
+## Un JSON ya leído y analizado (de la caché si ya se leyó).
+fn data(p: str) -> json.Value => json.parse(text(p))
+
+# Termina de cargar el recurso i (espera si hace falta cuando `wait`).
+fn _finish(i: i64, wait: bool)
+    var it = _items[i]
+    if it.loaded or it.failed => return
+    match it.kind
+        _IMG =>
+            if it.job > 0
+                var st = lich_res_state(it.job)
+                while wait and (st == 0 or st == 1)
+                    lich_res_pump(1000)
+                    st = lich_res_state(it.job)
+                    if st == 0 => time.sleep(1)
+                if st == 2
+                    it.id = lich_res_result(it.job)
+                    it.w = game.lich_cv_texture_w(it.id)
+                    it.h = game.lich_cv_texture_h(it.id)
+                    it.loaded = true
+                elif st < 0
+                    it.failed = true
+            else
+                let img = game.load_image(it.path)
+                it.id = img.id
+                it.w = img.w
+                it.h = img.h
+                it.loaded = img.ok()
+                it.failed = not img.ok()
+        _SND =>
+            if wait or it.job == -1
+                let id = audio.lich_audio_load(it.path)
+                it.id = id
+                it.loaded = id > 0
+                it.failed = id <= 0
+        else =>
+            if it.job > 0
+                var st = lich_res_state(it.job)
+                while wait and st == 0
+                    time.sleep(1)
+                    st = lich_res_state(it.job)
+                if st == 1
+                    it.text = lich_res_text(it.job)
+                    it.loaded = true
+                elif st < 0
+                    it.failed = true
+            else
+                it.text = fs.read(it.path)
+                it.loaded = true
+    _items[i] = it
+
+## Empieza a cargar estos archivos en segundo plano (imágenes, sonidos y textos).
+fn preload(paths: [str])
+    for p in paths
+        if _find(p) >= 0 => continue
+        _need(p)
+        let k = _kind_of(p)
+        var it = _Item(p, k, mtime: fs.modified(p))
+        if k == _IMG => it.job = lich_res_job(p, 0)
+        if k == _TXT => it.job = lich_res_job(p, 2)
+        if k == _SND => it.job = -1                  # se cargan en update(), de uno en uno
+        _items.push(it)
+
+## Llamar una vez por fotograma: sube a la GPU lo ya descodificado, carga un sonido
+## pendiente y, con hot_reload, mira si algún archivo ha cambiado (dos veces por segundo).
+fn update()
+    lich_res_pump(uploads_per_frame)
+    var sonido_hecho = false
+    for i in 0.._items.len
+        let it = _items[i]
+        if it.loaded or it.failed => continue
+        if it.kind == _SND
+            if not sonido_hecho
+                _finish(i, false)
+                sonido_hecho = true
+        else
+            _finish(i, false)
+    if _hot and time.now() - _ultima_mirada > 0.5
+        _ultima_mirada = time.now()
+        _check_changes()
+
+## Parte de lo pedido con preload que ya está listo (0..1).
+fn progress() -> f64
+    var total = 0
+    var listos = 0
+    for it in _items
+        total += 1
+        if it.loaded or it.failed => listos += 1
+    return 1.0 if total == 0 else listos as f64 / total as f64
+
+## ¿Está todo cargado?
+fn ready() -> bool => progress() >= 1.0
+
+## Activa la recarga en caliente: si un archivo cargado cambia en el disco, se recarga
+## (las imágenes y los sonidos conservan su id: todo lo que los usa ve el cambio).
+fn hot_reload(on: bool) => _hot = on
+
+fn _check_changes()
+    for i in 0.._items.len
+        var it = _items[i]
+        if not it.loaded or not fs.exists(it.path) => continue
+        let m = fs.modified(it.path)
+        if m == it.mtime => continue
+        it.mtime = m
+        match it.kind
+            _IMG =>
+                if lich_cv_texture_replace(it.id, it.path)
+                    it.w = game.lich_cv_texture_w(it.id)
+                    it.h = game.lich_cv_texture_h(it.id)
+            _SND => lich_audio_replace(it.id, it.path)
+            else => it.text = fs.read(it.path)
+        it.changed = true
+        _items[i] = it
+
+## ¿Se ha recargado este archivo desde la última vez que lo preguntaste?
+fn changed(p: str) -> bool
+    let i = _find(p)
+    if i < 0 or not _items[i].changed => return false
+    _items[i].changed = false
+    return true
+
+## Olvida la caché (las imágenes y sonidos ya cargados siguen existiendo).
+fn clear() => _items.clear()
+
+test "textos: caché, carga en segundo plano y cambios"
+    let ruta = path.join(os_tmp(), "lich_res_prueba.json")
+    fs.write(ruta, "{\"v\": 1}")
+    clear()
+    preload([ruta])
+    var n = 0
+    while not ready() and n < 2000
+        update()
+        time.sleep(1)
+        n += 1
+    assert(ready())
+    assert_eq(data(ruta).get("v").as_int(), 1)
+    hot_reload(true)
+    time.sleep(1100)                          // la fecha del archivo tiene resolución de 1 s
+    fs.write(ruta, "{\"v\": 2}")
+    _ultima_mirada = 0
+    update()
+    assert(changed(ruta))
+    assert(not changed(ruta))                 // sólo avisa una vez
+    assert_eq(data(ruta).get("v").as_int(), 2)
+    fs.remove(ruta)
+
+use os
+fn os_tmp() -> str => os.env("TEMP") if os.is_windows() else "/tmp"

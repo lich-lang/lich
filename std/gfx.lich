@@ -39,6 +39,9 @@ fn end3d() => lich_cv_end3d()
 
 # ---------------------------------------------------------------- OpenGL directo
 # Para motores propios: las funciones clásicas de OpenGL 1.1.
+# Las que dibujan o cambian el estado vacían antes el lote de figuras 2D de `game`
+# (lich_gl.c), para que todo salga en el orden en que lo pediste.
+csource "lich_gl.c"
 const GL_POINTS = 0
 const GL_LINES = 1
 const GL_LINE_STRIP = 3
@@ -55,7 +58,8 @@ const GL_PROJECTION = 0x1701
 const GL_COLOR_BUFFER_BIT = 0x4000
 const GL_DEPTH_BUFFER_BIT = 0x0100
 
-extern fn glBegin(mode: u32)
+extern fn lich_gl_begin(mode: u32)
+fn glBegin(mode: u32) => lich_gl_begin(mode)
 extern fn glEnd()
 extern fn glVertex2f(x: f32, y: f32)
 extern fn glVertex3f(x: f32, y: f32, z: f32)
@@ -63,22 +67,37 @@ extern fn glColor3f(r: f32, g: f32, b: f32)
 extern fn glColor4f(r: f32, g: f32, b: f32, a: f32)
 extern fn glNormal3f(x: f32, y: f32, z: f32)
 extern fn glTexCoord2f(u: f32, v: f32)
-extern fn glEnable(cap: u32)
-extern fn glDisable(cap: u32)
-extern fn glClear(mask: u32)
+extern fn lich_gl_enable(cap: u32)
+fn glEnable(cap: u32) => lich_gl_enable(cap)
+extern fn lich_gl_disable(cap: u32)
+fn glDisable(cap: u32) => lich_gl_disable(cap)
+extern fn lich_gl_clear(mask: u32)
+fn glClear(mask: u32) => lich_gl_clear(mask)
 extern fn glClearColor(r: f32, g: f32, b: f32, a: f32)
-extern fn glMatrixMode(mode: u32)
-extern fn glLoadIdentity()
-extern fn glLoadMatrixf(m: *f32)
-extern fn glMultMatrixf(m: *f32)
-extern fn glPushMatrix()
-extern fn glPopMatrix()
-extern fn glTranslatef(x: f32, y: f32, z: f32)
-extern fn glRotatef(angle: f32, x: f32, y: f32, z: f32)
-extern fn glScalef(x: f32, y: f32, z: f32)
-extern fn glLineWidth(w: f32)
-extern fn glPointSize(s: f32)
-extern fn glViewport(x: i32, y: i32, w: i32, h: i32)
+extern fn lich_gl_matrix_mode(mode: u32)
+fn glMatrixMode(mode: u32) => lich_gl_matrix_mode(mode)
+extern fn lich_gl_load_identity()
+fn glLoadIdentity() => lich_gl_load_identity()
+extern fn lich_gl_load_matrixf(m: *f32)
+fn glLoadMatrixf(m: *f32) => lich_gl_load_matrixf(m)
+extern fn lich_gl_mult_matrixf(m: *f32)
+fn glMultMatrixf(m: *f32) => lich_gl_mult_matrixf(m)
+extern fn lich_gl_push_matrix()
+fn glPushMatrix() => lich_gl_push_matrix()
+extern fn lich_gl_pop_matrix()
+fn glPopMatrix() => lich_gl_pop_matrix()
+extern fn lich_gl_translatef(x: f32, y: f32, z: f32)
+fn glTranslatef(x: f32, y: f32, z: f32) => lich_gl_translatef(x, y, z)
+extern fn lich_gl_rotatef(angle: f32, x: f32, y: f32, z: f32)
+fn glRotatef(angle: f32, x: f32, y: f32, z: f32) => lich_gl_rotatef(angle, x, y, z)
+extern fn lich_gl_scalef(x: f32, y: f32, z: f32)
+fn glScalef(x: f32, y: f32, z: f32) => lich_gl_scalef(x, y, z)
+extern fn lich_gl_line_width(w: f32)
+fn glLineWidth(w: f32) => lich_gl_line_width(w)
+extern fn lich_gl_point_size(s: f32)
+fn glPointSize(s: f32) => lich_gl_point_size(s)
+extern fn lich_gl_viewport(x: i32, y: i32, w: i32, h: i32)
+fn glViewport(x: i32, y: i32, w: i32, h: i32) => lich_gl_viewport(x, y, w, h)
 
 ## Carga una matriz de Lich (math.Mat4) en OpenGL.
 fn load_matrix(m: math.Mat4)

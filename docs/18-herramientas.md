@@ -7,7 +7,7 @@ al escribir una (`lich rnu`), te sugiere la correcta.
 
 | Orden | Descripción |
 |---|---|
-| `lich new <nombre> [-t plantilla]` | crea un proyecto (`app`, `game`, `web`, `desktop`, `engine`, `lib`) |
+| `lich new <nombre> [-t plantilla]` | crea un proyecto (`app`, `game`, `platformer`, `topdown`, `web`, `desktop`, `engine`, `lib`) |
 | `lich init` | convierte la carpeta actual en un proyecto |
 | `lich run [archivo \| carpeta] [args]` | compila en modo debug y ejecuta (`--time` mide cuánto tarda) |
 | `lich build [objetivo] [-o salida]` | genera un ejecutable |

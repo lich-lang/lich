@@ -65,6 +65,63 @@ extern fn lich_cv_texture_filter(id: i64, smooth: bool)
 extern fn lich_cv_image_ex(id: i64, sx: f64, sy: f64, sw: f64, sh: f64, cx: f64, cy: f64, w: f64, h: f64, rot: f64, fx: bool, fy: bool, tint: u32)
 extern fn lich_cv_camera2d_begin(x: f64, y: f64, zoom: f64, rot: f64)
 extern fn lich_cv_camera2d_end()
+extern fn lich_cv_mouse_lock(on: bool)
+extern fn lich_cv_mouse_locked() -> bool
+extern fn lich_cv_mouse_dx() -> f64
+extern fn lich_cv_mouse_dy() -> f64
+extern fn lich_cv_region_begin(x: f64, y: f64, w: f64, h: f64)
+extern fn lich_cv_region_end()
+extern fn lich_cv_view_left() -> f64
+extern fn lich_cv_view_top() -> f64
+extern fn lich_cv_view_right() -> f64
+extern fn lich_cv_view_bottom() -> f64
+extern fn lich_cv_visible(x: f64, y: f64, w: f64, h: f64) -> bool
+extern fn lich_cv_flush()
+extern fn lich_cv_image_ex2(id: i64, sx: f64, sy: f64, sw: f64, sh: f64, cx: f64, cy: f64, w: f64, h: f64, rot: f64, fx: bool, fy: bool, tint: u32, ox: f64, oy: f64)
+extern fn lich_cv_sort_begin()
+extern fn lich_cv_sort_key(layer: f64, y: f64)
+extern fn lich_cv_sort_end()
+extern fn lich_cv_blend(mode: i64)
+extern fn lich_cv_polygon(pts: [f64], c: u32)
+extern fn lich_cv_polyline(pts: [f64], th: f64, c: u32, closed: bool)
+extern fn lich_cv_arc(x: f64, y: f64, r: f64, a0: f64, a1: f64, th: f64, c: u32)
+extern fn lich_cv_bezier(x1: f64, y1: f64, cx1: f64, cy1: f64, cx2: f64, cy2: f64, x2: f64, y2: f64, th: f64, c: u32)
+extern fn lich_cv_radial(x: f64, y: f64, r: f64, c_in: u32, c_out: u32)
+extern fn lich_cv_gradient(x: f64, y: f64, w: f64, h: f64, c1: u32, c2: u32, vertical: bool)
+extern fn lich_cv_default_filter(smooth: bool)
+extern fn lich_cv_font_load(path: str, sharp: bool) -> i64
+extern fn lich_cv_text_ex(s: str, x: f64, y: f64, fid: i64, size: f64, c: u32, align: i64, width: f64, outline: f64, oc: u32, shadow: f64, sc: u32, visible: i64) -> f64
+extern fn lich_cv_text_ex_height(s: str, fid: i64, size: f64, width: f64) -> f64
+extern fn lich_cv_text_ex_width(s: str, fid: i64, size: f64, width: f64) -> f64
+extern fn lich_cv_shader_new(code: str) -> i64
+extern fn lich_cv_shader_error() -> str
+extern fn lich_cv_shader_use(id: i64)
+extern fn lich_cv_shader_set1(id: i64, name: str, v: f64)
+extern fn lich_cv_shader_set2(id: i64, name: str, x: f64, y: f64)
+extern fn lich_cv_shader_set_color(id: i64, name: str, c: u32)
+extern fn lich_cv_canvas_new(w: i64, h: i64) -> i64
+extern fn lich_cv_canvas_begin(id: i64) -> bool
+extern fn lich_cv_canvas_end()
+extern fn lich_cv_clear_transparent()
+extern fn lich_cv_virtual_size(w: i64, h: i64)
+extern fn lich_cv_screen_fade(c: u32, a: f64)
+extern fn lich_cv_screen_flash(c: u32, secs: f64)
+extern fn lich_cv_screen_vignette(s: f64)
+extern fn lich_cv_screen_pixelate(n: i64)
+extern fn lich_cv_image_9slice(id: i64, x: f64, y: f64, w: f64, h: f64, b: f64, tint: u32)
+extern fn lich_cv_get_blend() -> i64
+extern fn lich_cv_target_fps(fps: i64)
+extern fn lich_cv_pause(on: bool)
+extern fn lich_cv_paused() -> bool
+extern fn lich_cv_set_time_scale(s: f64)
+extern fn lich_cv_time_scale() -> f64
+extern fn lich_cv_real_dt() -> f64
+extern fn lich_cv_game_time() -> f64
+extern fn lich_cv_stat_draws() -> i64
+extern fn lich_cv_stat_verts() -> i64
+extern fn lich_cv_stat_tex() -> i64
+extern fn lich_cv_stat_culled() -> i64
+extern fn lich_cv_stat_allocs() -> i64
 extern fn lich_cv_screen_to_world_x(sx: f64, sy: f64) -> f64
 extern fn lich_cv_screen_to_world_y(sx: f64, sy: f64) -> f64
 extern fn lich_cv_fullscreen(on: bool)
@@ -89,6 +146,8 @@ extern fn lich_audio_playing(v: i64) -> bool
 extern fn lich_audio_master(v: f64)
 extern fn lich_audio_length(s: i64) -> f64
 extern fn lich_audio_tone(freq: f64, secs: f64, wave: i64, decay: f64) -> i64
+
+use profile
 
 # ------------------------------------------------------------ colores
 ## Colores en formato 0xRRGGBBAA.
@@ -225,12 +284,88 @@ fn vsync(on: bool) => lich_cv_vsync(on)
 fn set_title(t: str) => lich_cv_title(t)
 fn width() -> i64 => lich_cv_width()
 fn height() -> i64 => lich_cv_height()
-## Segundos que tardó el último fotograma (úsalo para mover cosas a velocidad constante).
+## Segundos de juego que duró el último fotograma (úsalo para mover cosas a velocidad
+## constante). Vale 0 en pausa y se multiplica por time_scale en cámara lenta.
 fn dt() -> f32 => lich_cv_dt() as f32
+## Segundos reales del último fotograma, sin pausa ni cámara lenta (para menús e interfaz).
+fn real_dt() -> f32 => lich_cv_real_dt() as f32
 ## Segundos desde que se abrió la ventana.
 fn time() -> f64 => lich_cv_time()
 fn fps() -> i64 => lich_cv_fps()
 fn frame() -> i64 => lich_cv_frame()
+
+# ------------------------------------------------------------ bucle: paso fijo, límite de FPS, pausa
+var _fixed_acc = 0.0
+var _fixed_alpha = 0.0
+var _fixed_frame: i64 = -1
+var _fixed_step = 1.0 / 60
+
+## Llama a `update(dt)` con un paso fijo de 1/hz segundos, tantas veces como haga falta
+## para seguir al reloj del juego (0, 1, 2... por fotograma; como mucho 5, para que un
+## tirón no congele el juego). Así la física va igual a 30 o a 240 FPS. Llámalo una vez
+## por fotograma; para dibujar suave entre dos pasos usa game.alpha():
+##
+##     fn actualizar(dt: f32)
+##         prev_x = x
+##         x += 200 * dt
+##     // en el bucle:
+##     game.fixed_update(60, actualizar)
+##     game.circle(math.lerp(prev_x, x, game.alpha()), 100, 8, game.CYAN)
+fn fixed_update(hz: f64, update: fn(f32))
+    requires hz > 0, "fixed_update: hz debe ser mayor que 0 (pasos por segundo, p. ej. 60)"
+    _fixed_step = 1.0 / hz
+    if _fixed_frame != lich_cv_frame()
+        _fixed_frame = lich_cv_frame()
+        _fixed_acc += lich_cv_dt()
+    var pasos = 0
+    while _fixed_acc >= _fixed_step and pasos < 5
+        update(_fixed_step as f32)
+        _fixed_acc -= _fixed_step
+        pasos += 1
+    if _fixed_acc >= _fixed_step => _fixed_acc = _fixed_acc % _fixed_step     # se tira el retraso
+    _fixed_alpha = _fixed_acc / _fixed_step
+
+## Fracción (0..1) del siguiente paso fijo que ya ha pasado: para dibujar en un punto
+## intermedio entre el estado anterior y el actual (interpolación).
+fn alpha() -> f32 => _fixed_alpha as f32
+## Duración en segundos del paso fijo de fixed_update.
+fn fixed_dt() -> f32 => _fixed_step as f32
+
+## Limita los fotogramas por segundo (0 = sin límite). Espera con precisión (~0,1 ms) sin
+## depender del vsync. Combínalo con game.vsync(false) para que mande este límite.
+fn target_fps(fps: i64)
+    requires fps >= 0, "target_fps: usa 0 (sin límite) o un número positivo de FPS"
+    lich_cv_target_fps(fps)
+
+## Pausa (true) o reanuda el juego: en pausa dt() vale 0 y every/after se detienen.
+fn pause(on: bool) => lich_cv_pause(on)
+fn paused() -> bool => lich_cv_paused()
+## Velocidad del tiempo del juego: 1 normal, 0.25 cámara lenta, 2 doble velocidad.
+fn time_scale(scale: f64)
+    requires scale >= 0, "time_scale: la escala no puede ser negativa"
+    lich_cv_set_time_scale(scale)
+fn get_time_scale() -> f64 => lich_cv_time_scale()
+## Segundos de juego transcurridos (no avanza en pausa; va más despacio en cámara lenta).
+fn game_time() -> f64 => lich_cv_game_time()
+
+# ------------------------------------------------------------ contadores del renderizador
+# Lo que costó dibujar el último fotograma (se actualizan en cada present). Sólo en el
+# backend de Windows: con raylib devuelven -1.
+## Llamadas de dibujo enviadas a la GPU (cada lote es una). Cuantas menos, mejor.
+fn draw_calls() -> i64 => lich_cv_stat_draws()
+## Vértices enviados (un rectángulo o un sprite son 6; un círculo, unos 40).
+fn vertices() -> i64 => lich_cv_stat_verts()
+## Veces que se cambió de textura (cada cambio cierra un lote).
+fn texture_switches() -> i64 => lich_cv_stat_tex()
+## Figuras descartadas por quedar fuera de la pantalla o de la cámara.
+fn culled() -> i64 => lich_cv_stat_culled()
+## Reservas de memoria del montón en el último fotograma (listas que crecen, objetos
+## nuevos...). En un bucle de juego bien afinado suele ser 0: los textos y temporales van
+## a una arena que se vacía sola. Funciona en todos los backends.
+fn allocations() -> i64 => lich_cv_stat_allocs()
+## Envía ya a la GPU lo que hay acumulado. Normalmente no hace falta: sólo si mezclas
+## `game` con OpenGL propio fuera del módulo gfx.
+fn flush() => lich_cv_flush()
 
 # ------------------------------------------------------------ dibujo
 fn clear(c: u32) => lich_cv_clear(c)
@@ -242,7 +377,99 @@ fn circle_lines(x: f64, y: f64, r: f64, thick: f64, c: u32) => lich_cv_circle_li
 fn line(x1: f64, y1: f64, x2: f64, y2: f64, thick: f64, c: u32) => lich_cv_line(x1, y1, x2, y2, thick, c)
 fn triangle(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, c: u32) => lich_cv_tri(x1, y1, x2, y2, x3, y3, c)
 fn text(s: str, x: f64, y: f64, size: f64, c: u32) => lich_cv_text(s, x, y, size, c)
+## Polígono relleno (también cóncavo) con los puntos en pares x, y: [x1, y1, x2, y2, ...].
+##
+##     game.polygon([100.0, 20, 140, 90, 100, 70, 60, 90], game.GREEN)    // una punta de flecha
+fn polygon(points: [f64], c: u32)
+    requires points.len % 2 == 0, "game.polygon: los puntos van en pares x, y (la lista tiene un número impar)"
+    lich_cv_polygon(points, c)
+## Línea de varios tramos con grosor y uniones redondeadas. closed: true la cierra.
+fn polyline(points: [f64], thick: f64, c: u32, closed: bool = false)
+    requires points.len % 2 == 0, "game.polyline: los puntos van en pares x, y (la lista tiene un número impar)"
+    lich_cv_polyline(points, thick, c, closed)
+## Arco de circunferencia de `start` a `end` grados (0 = derecha, 90 = abajo). Con thick 0
+## es un sector relleno (un trozo de tarta).
+fn arc(x: f64, y: f64, r: f64, start: f64, end: f64, thick: f64, c: u32) => lich_cv_arc(x, y, r, start, end, thick, c)
+## Curva de Bézier de (x1, y1) a (x2, y2) con los puntos de control (cx1, cy1) y (cx2, cy2).
+fn bezier(x1: f64, y1: f64, cx1: f64, cy1: f64, cx2: f64, cy2: f64, x2: f64, y2: f64, thick: f64, c: u32)
+    lich_cv_bezier(x1, y1, cx1, cy1, cx2, cy2, x2, y2, thick, c)
+## Círculo con degradado: `inner` en el centro y `outer` en el borde (brillos, luces, sombras suaves).
+fn radial_gradient(x: f64, y: f64, r: f64, inner: u32, outer: u32) => lich_cv_radial(x, y, r, inner, outer)
+## Rectángulo con degradado: de `c1` a `c2`, de arriba abajo (vertical) o de izquierda a derecha.
+fn gradient(x: f64, y: f64, w: f64, h: f64, c1: u32, c2: u32, vertical: bool = true) => lich_cv_gradient(x, y, w, h, c1, c2, vertical)
 fn text_width(s: str, size: f64) -> f64 => lich_cv_text_width(s, size)
+# ------------------------------------------------------------ orden y mezcla
+## Lo que dibujes entre sort_begin() y sort_end() se dibuja ordenado: primero por capa
+## (de menor a mayor) y, en la misma capa, por y (lo de más abajo, delante: vista
+## cenital). A igual clave se respeta el orden en que lo dibujaste. Pon la clave de cada
+## cosa con sort_key antes de dibujarla:
+##
+##     game.sort_begin()
+##     for e in entidades
+##         game.sort_key(e.capa, e.y + e.alto)
+##         e.draw()
+##     game.sort_end()
+##
+## camera_begin/camera_end y present() cierran el orden si se te olvida. Sólo en el
+## backend de Windows; con raylib se dibuja en el orden de llegada.
+fn sort_begin() => lich_cv_sort_begin()
+fn sort_key(layer: f64, y: f64) => lich_cv_sort_key(layer, y)
+fn sort_end() => lich_cv_sort_end()
+
+## Modos de mezcla para game.blend.
+const BLEND_NORMAL = 0
+const BLEND_ADD = 1
+const BLEND_MULTIPLY = 2
+const BLEND_SCREEN = 3
+## Cómo se combina lo que dibujas con lo que ya hay: BLEND_NORMAL (por defecto),
+## BLEND_ADD (suma luz: fuego, brillos), BLEND_MULTIPLY (oscurece: sombras) o
+## BLEND_SCREEN (aclara). Se queda puesto hasta que lo cambies.
+fn blend(mode: i64)
+    requires mode >= 0 and mode <= 3, "game.blend: usa game.BLEND_NORMAL, BLEND_ADD, BLEND_MULTIPLY o BLEND_SCREEN"
+    lich_cv_blend(mode)
+fn get_blend() -> i64 => lich_cv_get_blend()
+
+# ------------------------------------------------------------ texto con formato
+## Una fuente de letra cargada de un archivo .ttf u .otf (o la de siempre: DEFAULT_FONT).
+struct Font
+    id: i64
+    size: f64 = 16
+
+## La fuente de siempre (Segoe UI en Windows), a 16 px.
+const DEFAULT_FONT = Font(0, 16)
+const ALIGN_LEFT = 0
+const ALIGN_CENTER = 1
+const ALIGN_RIGHT = 2
+
+## Carga una fuente .ttf/.otf. `size` es su tamaño por defecto en text_ex; `sharp: true`
+## la dibuja sin suavizado (fuentes de píxeles).
+fn load_font(path: str, size: f64 = 16, sharp: bool = false) -> Font
+    let id = lich_cv_font_load(path, sharp)
+    if id < 0 => panic("game.load_font: no se pudo cargar la fuente '$path' (¿existe? ¿es un .ttf u .otf?)")
+    return Font(id, size)
+
+## Texto con formato. Devuelve el alto que ocupa.
+##   font, size     fuente y tamaño (size 0 = el de la fuente)
+##   align, width   ALIGN_LEFT/CENTER/RIGHT; con width > 0 parte las líneas a ese ancho y
+##                  alinea dentro de la caja [x, x + width]
+##   outline        contorno de ese grosor (outline_color), shadow: sombra desplazada
+##   visible        cuántas letras se ven (-1 todas): efecto de máquina de escribir
+##   [c=RRGGBB]...[/c] en el texto cambia el color de un trozo; "[[" escribe "["
+##
+##     game.text_ex("¡Has encontrado [c=FFD166]oro[/c]!", 320, 40, size: 20,
+##                  align: game.ALIGN_CENTER, outline: 1, visible: letras)
+fn text_ex(s: str, x: f64, y: f64, font: Font = DEFAULT_FONT, size: f64 = 0, color: u32 = WHITE, align: i64 = ALIGN_LEFT,
+           width: f64 = 0, outline: f64 = 0, outline_color: u32 = BLACK, shadow: f64 = 0, shadow_color: u32 = 0x00000099,
+           visible: i64 = -1) -> f64
+    let tam = size if size > 0 else font.size
+    return lich_cv_text_ex(s, x, y, font.id, tam, color, align, width, outline, outline_color, shadow, shadow_color, visible)
+## Alto que ocuparía text_ex con esa fuente, tamaño y ancho (sin dibujar).
+fn text_ex_height(s: str, font: Font = DEFAULT_FONT, size: f64 = 0, width: f64 = 0) -> f64
+    return lich_cv_text_ex_height(s, font.id, size if size > 0 else font.size, width)
+## Ancho de la línea más larga que dibujaría text_ex.
+fn text_ex_width(s: str, font: Font = DEFAULT_FONT, size: f64 = 0, width: f64 = 0) -> f64
+    return lich_cv_text_ex_width(s, font.id, size if size > 0 else font.size, width)
+
 ## Texto centrado horizontalmente en x.
 fn text_center(s: str, x: f64, y: f64, size: f64, c: u32) => lich_cv_text(s, x - lich_cv_text_width(s, size) / 2, y, size, c)
 
@@ -257,17 +484,30 @@ struct Image
     ## Dibuja una parte (para hojas de sprites).
     fn draw_part(self, sx: f64, sy: f64, sw: f64, sh: f64, x: f64, y: f64, w: f64, h: f64) => lich_cv_image_part(self.id, sx, sy, sw, sh, x, y, w, h, WHITE)
     fn ok(self) -> bool => self.id > 0
-    ## Dibuja centrada en (x, y) con escala, rotación (grados) y espejo opcional.
-    fn draw_ex(self, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false, tint: u32 = WHITE)
-        lich_cv_image_ex(self.id, 0, 0, self.w as f64, self.h as f64, x, y, self.w as f64 * scale, self.h as f64 * scale,
-                        rotation, flip_x, false, tint)
-    ## Dibuja un cuadro de una hoja de sprites, centrado, con rotación y espejo.
-    fn draw_frame(self, sx: f64, sy: f64, sw: f64, sh: f64, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false)
-        lich_cv_image_ex(self.id, sx, sy, sw, sh, x, y, sw * scale, sh * scale, rotation, flip_x, false, WHITE)
+    ## Dibuja en (x, y) con escala, rotación (grados), espejo y tinte. (x, y) es el
+    ## "origen" de la imagen: por defecto su centro (0.5, 0.5); con origin_y: 1 son sus pies,
+    ## con (0, 0) su esquina superior izquierda. Gira y escala alrededor de ese punto.
+    ##
+    ##     heroe.draw_ex(x, suelo_y, scale: 2, origin_y: 1, flip_x: mira_izquierda)
+    fn draw_ex(self, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false, tint: u32 = WHITE,
+               origin_x: f64 = 0.5, origin_y: f64 = 0.5, flip_y: bool = false)
+        lich_cv_image_ex2(self.id, 0, 0, self.w as f64, self.h as f64, x, y, self.w as f64 * scale, self.h as f64 * scale,
+                         rotation, flip_x, flip_y, tint, origin_x, origin_y)
+    ## Dibuja un cuadro (sx, sy, sw, sh) de una hoja de sprites, con las mismas opciones que draw_ex.
+    fn draw_frame(self, sx: f64, sy: f64, sw: f64, sh: f64, x: f64, y: f64, scale: f64 = 1, rotation: f64 = 0, flip_x: bool = false,
+                  tint: u32 = WHITE, origin_x: f64 = 0.5, origin_y: f64 = 0.5, flip_y: bool = false)
+        lich_cv_image_ex2(self.id, sx, sy, sw, sh, x, y, sw * scale, sh * scale, rotation, flip_x, flip_y, tint, origin_x, origin_y)
+    ## Panel "9-slice": estira la imagen a w x h sin deformar sus esquinas de `border`
+    ## píxeles (marcos, botones, bocadillos de diálogo de cualquier tamaño).
+    fn draw_9slice(self, x: f64, y: f64, w: f64, h: f64, border: f64, tint: u32 = WHITE) => lich_cv_image_9slice(self.id, x, y, w, h, border, tint)
     ## true = suavizado (fotos), false = píxeles nítidos (pixel art, por defecto).
     fn smooth(self, on: bool) => lich_cv_texture_filter(self.id, on)
 
-## Carga una imagen .png o .bmp.
+## Filtro con el que se crean las imágenes a partir de ahora: false = nítido (pixel art,
+## por defecto), true = suave (fotos, dibujos grandes). Cada imagen puede cambiarlo con smooth().
+fn default_filter(smooth: bool) => lich_cv_default_filter(smooth)
+
+## Carga una imagen .png, .bmp o .jpg (y en Windows también .gif y .tif).
 fn load_image(path: str) -> Image
     let id = lich_cv_texture_load(path)
     return Image(id, lich_cv_texture_w(id), lich_cv_texture_h(id))
@@ -277,6 +517,137 @@ fn image_from_pixels(w: i64, h: i64, px: [u32]) -> Image
     if px.len < w * h => panic("image_from_pixels: faltan píxeles")
     let id = lich_cv_texture_pixels(w, h, px.ptr)
     return Image(id, w, h)
+
+# ------------------------------------------------------------ lienzos, resolución virtual y efectos
+## Un lienzo: una imagen en la que puedes dibujar (minimapas, capas que se dibujan una
+## vez, efectos). Todo lo de entre begin() y end() va al lienzo en vez de a la pantalla.
+##
+##     let mini = game.Canvas(200, 120)
+##     mini.begin()
+##     game.clear(game.BLACK)
+##     dibujar_mapa()
+##     mini.end()
+##     mini.draw(10, 10)
+class Canvas
+    id: i64
+    w: i64
+    h: i64
+
+    init(w: i64, h: i64)
+        requires w > 0 and h > 0, "game.Canvas: el ancho y el alto deben ser mayores que 0"
+        self.w = w
+        self.h = h
+        self.id = lich_cv_canvas_new(w, h)
+
+    ## ¿Se pudo crear? (hace falta la ventana abierta y que la tarjeta gráfica lo permita)
+    fn ok(self) -> bool => self.id > 0
+    ## A partir de aquí se dibuja en el lienzo (con sus propias coordenadas: 0..w, 0..h).
+    fn begin(self)
+        if not lich_cv_canvas_begin(self.id) => panic("game.Canvas: no se puede dibujar en este lienzo (¿se creó con la ventana abierta? comprueba ok())")
+    ## Vuelve a dibujar donde se dibujaba antes (la pantalla u otro lienzo).
+    fn end(self) => lich_cv_canvas_end()
+    ## Borra el lienzo dejándolo transparente (game.clear lo pinta de un color opaco).
+    fn clear(self) => lich_cv_clear_transparent()
+    ## El lienzo como imagen, para usar draw_ex, draw_part, smooth...
+    fn image(self) -> Image => Image(self.id, self.w, self.h)
+    fn draw(self, x: f64, y: f64, tint: u32 = WHITE) => lich_cv_image(self.id, x, y, self.w as f64, self.h as f64, tint)
+
+## Resolución virtual: el juego se dibuja a w x h (por ejemplo 320x180 para pixel art) y se
+## amplía a la ventana por un número entero, con bandas negras si sobra sitio. width(),
+## height(), el ratón y la cámara usan ya el tamaño virtual. 0, 0 lo desactiva.
+fn virtual_size(w: i64, h: i64) => lich_cv_virtual_size(w, h)
+## Cubre la pantalla con un color (0 = nada, 1 = todo): fundidos a negro, a blanco...
+## Se queda hasta que lo cambies; screen_fade(game.BLACK, 0) lo quita.
+fn screen_fade(c: u32, amount: f64) => lich_cv_screen_fade(c, amount)
+## Destello que empieza con el color dado y desaparece en `seconds` segundos.
+fn screen_flash(c: u32, seconds: f64) => lich_cv_screen_flash(c, seconds)
+## Oscurece los bordes de la pantalla (0 = nada, 1 = mucho).
+fn screen_vignette(strength: f64) => lich_cv_screen_vignette(strength)
+## Pixela la pantalla en bloques de n x n píxeles (1 = normal).
+fn screen_pixelate(n: i64) => lich_cv_screen_pixelate(n)
+
+# ------------------------------------------------------------ shaders 2D
+## Un shader: un pequeño programa de la tarjeta gráfica que decide el color de cada
+## píxel de lo que dibujes mientras está activo (game.use_shader). Se escribe en GLSL
+## como una función `effect` que recibe el color del dibujo, la textura y la coordenada:
+##
+##     let gris = game.shader("""
+##         vec4 effect(vec4 color, sampler2D tex, vec2 uv) {
+##             vec4 c = texture2D(tex, uv) * color;
+##             float g = dot(c.rgb, vec3(0.3, 0.59, 0.11));
+##             return vec4(g, g, g, c.a);
+##         }""")
+##
+## Tiene siempre `time` (segundos de juego) y `texel` (tamaño de un píxel de la textura);
+## las variables `uniform` que declares se cambian con set, set_vec2 y set_color.
+class Shader
+    id: i64
+
+    fn set(self, name: str, v: f64) => lich_cv_shader_set1(self.id, name, v)
+    fn set_vec2(self, name: str, x: f64, y: f64) => lich_cv_shader_set2(self.id, name, x, y)
+    fn set_color(self, name: str, c: u32) => lich_cv_shader_set_color(self.id, name, c)
+
+## Crea un shader desde código GLSL (ver Shader). Si no compila, el programa se para con
+## el mensaje del compilador de GLSL.
+fn shader(code: str) -> Shader
+    let id = lich_cv_shader_new(code)
+    if id <= 0 => panic("game.shader: el shader no se pudo crear:\n" + lich_cv_shader_error())
+    return Shader(id)
+
+## Activa un shader para lo que se dibuje a partir de aquí; nil vuelve al dibujo normal.
+fn use_shader(s: Shader)
+    lich_cv_shader_use(0 if s == nil else s.id)
+
+## Shader incluido: contorno de `thickness` píxeles del color dado alrededor de los sprites
+## (en las partes transparentes junto a las opacas).
+fn shader_outline(c: u32 = BLACK, thickness: f64 = 1) -> Shader
+    let s = shader("""
+        uniform vec4 outline_color; uniform float thickness;
+        vec4 effect(vec4 color, sampler2D tex, vec2 uv) {
+            vec4 c = texture2D(tex, uv) * color;
+            if (c.a > 0.5) return c;
+            vec2 d = texel * thickness;
+            float a = texture2D(tex, uv + vec2(d.x, 0.0)).a;
+            a = max(a, texture2D(tex, uv - vec2(d.x, 0.0)).a);
+            a = max(a, texture2D(tex, uv + vec2(0.0, d.y)).a);
+            a = max(a, texture2D(tex, uv - vec2(0.0, d.y)).a);
+            if (a > 0.5) return vec4(outline_color.rgb, outline_color.a * color.a);
+            return c;
+        }""")
+    s.set_color("outline_color", c)
+    s.set("thickness", thickness)
+    return s
+
+## Shader incluido: "disolver". Con s.set("amount", 0..1) desaparece por píxeles al azar,
+## con un borde del color dado (para muertes, teletransportes, apariciones).
+fn shader_dissolve(edge: u32 = ORANGE) -> Shader
+    let s = shader("""
+        uniform float amount; uniform vec4 edge_color;
+        float lich_hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        vec4 effect(vec4 color, sampler2D tex, vec2 uv) {
+            vec4 c = texture2D(tex, uv) * color;
+            float n = lich_hash(floor(uv / texel));
+            if (n < amount) discard;
+            if (n < amount + 0.08) return vec4(edge_color.rgb, c.a);
+            return c;
+        }""")
+    s.set_color("edge_color", edge)
+    s.set("amount", 0)
+    return s
+
+## Shader incluido: agua. Ondula lo que se dibuja y lo tiñe de azul. `strength` es la
+## amplitud en píxeles de textura. Va mejor con lienzos o imágenes grandes.
+fn shader_water(strength: f64 = 1.5) -> Shader
+    let s = shader("""
+        uniform float strength;
+        vec4 effect(vec4 color, sampler2D tex, vec2 uv) {
+            vec2 px = uv / texel;
+            vec2 o = vec2(sin(px.y * 0.15 + time * 3.0), cos(px.x * 0.15 + time * 2.0)) * texel * strength;
+            vec4 c = texture2D(tex, uv + o) * color;
+            return vec4(c.rgb * vec3(0.75, 0.95, 1.2), c.a);
+        }""")
+    s.set("strength", strength)
+    return s
 
 # ------------------------------------------------------------ entrada
 fn key_down(k: i64) -> bool => lich_cv_key_down(k)
@@ -288,6 +659,12 @@ fn mouse_down(b: i64) -> bool => lich_cv_mouse_down(b)
 fn mouse_pressed(b: i64) -> bool => lich_cv_mouse_pressed(b)
 fn mouse_released(b: i64) -> bool => lich_cv_mouse_released(b)
 fn wheel() -> f32 => lich_cv_wheel() as f32
+## Ratón relativo: con true el cursor se esconde y no sale de la ventana; mouse_dx() y
+## mouse_dy() dicen cuánto se movió en este fotograma (para apuntar o girar la cámara).
+fn mouse_lock(on: bool) => lich_cv_mouse_lock(on)
+fn mouse_locked() -> bool => lich_cv_mouse_locked()
+fn mouse_dx() -> f32 => lich_cv_mouse_dx() as f32
+fn mouse_dy() -> f32 => lich_cv_mouse_dy() as f32
 ## Caracteres escritos en este fotograma (para cajas de texto).
 fn typed() -> str
     var s = ""
@@ -303,6 +680,28 @@ fn camera_end() => lich_cv_camera2d_end()
 ## Convierte coordenadas de pantalla (p. ej. el ratón) a coordenadas del mundo de la última cámara.
 fn world_x(sx: f64, sy: f64) -> f32 => lich_cv_screen_to_world_x(sx, sy) as f32
 fn world_y(sx: f64, sy: f64) -> f32 => lich_cv_screen_to_world_y(sx, sy) as f32
+## Dibuja sólo dentro del rectángulo (x, y, w, h) de la pantalla, con coordenadas propias
+## de 0 a w y de 0 a h; una cámara dentro se centra en él. Para pantalla dividida:
+##
+##     game.region_begin(0, 0, 480, 540)        // mitad izquierda: jugador 1
+##     game.camera_begin(j1.x, j1.y)
+##     ...
+##     game.camera_end()
+##     game.region_end()
+fn region_begin(x: f64, y: f64, w: f64, h: f64) => lich_cv_region_begin(x, y, w, h)
+fn region_end() => lich_cv_region_end()
+## Zona visible ahora (coordenadas del mundo si hay cámara, de la pantalla si no): bordes
+## izquierdo, superior, derecho e inferior. Sirven para dibujar sólo lo que se ve:
+##
+##     game.camera_begin(jugador_x, jugador_y)
+##     let primera = (game.view_left() / 32) as i64      // primera columna visible de un mapa
+fn view_left() -> f64 => lich_cv_view_left()
+fn view_top() -> f64 => lich_cv_view_top()
+fn view_right() -> f64 => lich_cv_view_right()
+fn view_bottom() -> f64 => lich_cv_view_bottom()
+## ¿Se ve algo del rectángulo (x, y, w, h)? Lo de fuera ya no se envía a la GPU, pero
+## comprobarlo antes te ahorra también tu propio cálculo (animaciones, partículas...).
+fn visible(x: f64, y: f64, w: f64, h: f64) -> bool => lich_cv_visible(x, y, w, h)
 
 # ------------------------------------------------------------ ventana
 fn fullscreen(on: bool) => lich_cv_fullscreen(on)
@@ -382,3 +781,49 @@ fn message(title: str, text: str, kind: i64 = 0) => lich_cv_message(title, text,
 fn ask_yes_no(title: str, text: str) -> bool => lich_cv_message(title, text, 1) == 1
 fn set_clipboard(s: str) => lich_cv_set_clipboard(s)
 fn get_clipboard() -> str => lich_cv_get_clipboard()
+
+# ------------------------------------------------------------ perfilador
+## Dibuja encima del juego lo que cuesta cada zona del perfilador (módulo profile): sus
+## milisegundos por fotograma y una barra; la barra llena son 16,7 ms (un fotograma a 60 FPS).
+## Llámalo al final del dibujo, fuera de la cámara.
+##
+##     let z = profile.zone("dibujo")
+##     dibujar_nivel()
+##     z.end()
+##     game.draw_profile(10, 10)
+##     game.present()
+##     profile.frame()
+fn draw_profile(x: f64 = 10, y: f64 = 10)
+    let n_zonas = profile._count()
+    let fila = 18.0
+    rect(x, y, 300, (n_zonas + 2) as f64 * fila + 8, 0x000000C0)
+    text("fotograma {profile.frame_ms():.2} ms · {fps()} FPS", x + 6, y + 4, 13, WHITE)
+    if draw_calls() >= 0
+        text("{draw_calls()} lotes · {vertices()} vért. · {culled()} recort. · {allocations()} reservas", x + 6, y + 4 + fila, 13, GRAY)
+    for i in 0..n_zonas
+        let n = profile._name(i)
+        let ms = profile._ms(i)
+        let yy = y + 4 + (i + 2) as f64 * fila
+        let color = GREEN if ms < 8 else (YELLOW if ms < 16.667 else RED)
+        text(n, x + 6, yy, 13, WHITE)
+        text("{ms:.2} ms", x + 112, yy, 13, GRAY)
+        rect(x + 180, yy + 4, min(ms / 16.667, 1.0) * 110, fila - 8, color)
+
+var _pasos_prueba = 0
+fn _paso_prueba(dt: f32) => _pasos_prueba += 1
+
+test "paso fijo, pausa y escala (sin ventana)"
+    // sin ventana: dt() vale 1/60 y el fotograma no avanza
+    _pasos_prueba = 0
+    fixed_update(60, _paso_prueba)
+    fixed_update(60, _paso_prueba)          // mismo fotograma: no vuelve a sumar tiempo
+    assert_eq(_pasos_prueba, 1)
+    assert(alpha() >= 0 and alpha() < 1)
+    assert(fixed_dt() > 0.0166 and fixed_dt() < 0.0167)
+    pause(true)
+    assert(paused())
+    pause(false)
+    time_scale(0.25)
+    assert_eq(get_time_scale(), 0.25)
+    time_scale(1)
+    target_fps(0)

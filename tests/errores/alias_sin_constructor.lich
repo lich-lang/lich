@@ -1,0 +1,5 @@
+# espera: 'Metros' es otro nombre para f64, que no tiene constructor
+type Metros = f64
+
+fn main()
+    let m = Metros(3)

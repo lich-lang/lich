@@ -1,0 +1,55 @@
+// Muestra de dibujo 2D de Lich 0.2: resolución virtual, orden por Y, formas, texto con
+// formato, shaders y luces. Arte generado con código (original).
+//
+//   lich run examples/dibujo2d.lich        (mueve la luz con el ratón; espacio = destello)
+use game
+use light
+use math
+
+struct Arbol
+    x: f64
+    y: f64
+
+fn hoja() -> game.Image
+    var px: [u32] = []
+    for y in 0..16
+        for x in 0..16
+            let dx = x - 8
+            let dy = y - 6
+            let copa = dx * dx + dy * dy < 30
+            let tronco = x >= 7 and x <= 8 and y >= 10
+            px.push(game.rgb(50, 140 + x * 4, 70) if copa else (game.rgb(110, 70, 40) if tronco else game.TRANSPARENT))
+    return game.image_from_pixels(16, 16, px)
+
+fn main()
+    game.open(960, 540, "Lich · dibujo 2D")
+    game.virtual_size(320, 180)
+    let arbol = hoja()
+    let borde = game.shader_outline(game.BLACK)
+    var arboles: [Arbol] = []
+    for i in 0..14 => arboles.push(Arbol((i * 53 % 300 + 10) as f64, (i * 37 % 120 + 40) as f64))
+    var luz = light.Layer(ambient: 0x303048FF)
+    luz.add(160, 90, 120, game.rgb(255, 230, 170))
+    luz.wall(140, 120, 40, 12)
+    var t = 0.0
+    while game.running()
+        t += game.dt()
+        if game.key_pressed(game.KEY_SPACE) => game.screen_flash(game.WHITE, 0.3)
+        luz.move(0, game.mouse_x() as f64, game.mouse_y() as f64)
+        game.clear(game.rgb(60, 100, 60))
+        game.gradient(0, 0, 320, 30, game.rgb(90, 140, 200), game.rgb(60, 100, 60))
+        game.rect(140, 120, 40, 12, game.rgb(120, 90, 70))
+        // árboles ordenados por sus pies (los de abajo tapan a los de arriba), con contorno
+        game.use_shader(borde)
+        game.sort_begin()
+        for a in arboles
+            game.sort_key(0, a.y)
+            arbol.draw_ex(a.x, a.y, scale: 1.5, origin_y: 1)
+        game.sort_end()
+        game.use_shader(nil)
+        game.arc(290, 20, 10, 0, 360 * (t % 3) / 3, 3, game.YELLOW)
+        luz.draw()
+        game.text_ex("[c=FFD166]Bosque[/c] de Lich", 160, 4, size: 12, align: game.ALIGN_CENTER, outline: 1)
+        game.screen_vignette(0.5)
+        game.present()
+    game.close()

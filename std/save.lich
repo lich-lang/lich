@@ -1,0 +1,159 @@
+## save — partidas guardadas: ranuras, versión y escritura segura.
+##
+##     use save
+##     save.game_name("MiJuego")                        // carpeta de las partidas
+##     save.write(1, to_json(partida), version: 3)      // ranura 1
+##     var s = save.read(1)
+##     if s.ok
+##         if s.version < 3 => s.data = migrar(s.data)  // partidas de versiones anteriores
+##         partida = from_json(Partida, s.data)
+##
+## Escritura segura: la partida se escribe primero en un archivo temporal que se obliga a
+## llegar al disco, se comprueba leyéndolo, la anterior se guarda como copia (.bak) y sólo
+## entonces se cambia el nombre. Cada archivo lleva una suma de control (CRC32): si una
+## partida está dañada (un corte de luz, un disco lleno), read() recupera la copia y lo dice
+## en `recovered`.
+##
+## Dónde: Windows %APPDATA%\<juego>\partidas; Linux ~/.local/share/<juego>/partidas; macOS
+## ~/Library/Application Support/<juego>/partidas. save.folder(ruta) usa otra carpeta.
+
+extern fn lich_fs_write_sync(path: str, data: str) -> bool
+
+use fs
+use path
+use os
+use hash
+use time
+use json
+
+var _juego = "LichJuego"
+var _carpeta = ""
+
+## Nombre del juego (la carpeta de las partidas se llama así). Llámalo al empezar.
+fn game_name(name: str)
+    requires name != "", "save.game_name: el juego necesita un nombre"
+    _juego = name
+    _carpeta = ""
+
+## Usa una carpeta concreta para las partidas (por ejemplo, junto al ejecutable).
+fn folder(dir: str) => _carpeta = dir
+
+## Carpeta donde se guardan las partidas (se crea si no existe).
+fn dir() -> str
+    var base = _carpeta
+    if base == ""
+        if os.is_windows()
+            base = path.join(os.env("APPDATA"), _juego, "partidas")
+        elif os.platform() == "macos"
+            base = path.join(os.env("HOME"), "Library/Application Support", _juego, "partidas")
+        else
+            let xdg = os.env("XDG_DATA_HOME")
+            base = path.join(xdg if xdg != "" else path.join(os.env("HOME"), ".local/share"), _juego, "partidas")
+    _mkdirs(base)
+    return base
+
+fn _mkdirs(p: str)
+    if p == "" or fs.exists(p) => return
+    _mkdirs(path.dir(p))
+    fs.mkdir(p)
+
+fn _file(slot: i64) -> str => path.join(dir(), "ranura_$slot.sav")
+
+## Lo leído de una ranura.
+struct SaveData
+    ok: bool = false
+    slot: i64 = 0
+    version: i64 = 0
+    time: i64 = 0            # cuándo se guardó (segundos Unix)
+    data: str = ""
+    ## true si la partida estaba dañada y se ha recuperado la copia anterior.
+    recovered: bool = false
+    ## Si ok es false, por qué.
+    error: str = ""
+
+## Guarda `data` (normalmente to_json(partida)) en la ranura `slot`. Devuelve false si no
+## se pudo (disco lleno, sin permiso...).
+fn write(slot: i64, data: str, version: i64 = 1) -> bool
+    requires slot >= 0, "save.write: la ranura debe ser 0 o mayor"
+    let f = _file(slot)
+    let tmp = f + ".tmp"
+    let bak = f + ".bak"
+    var cab = json.object()
+    cab.set("version", json.int(version))
+    cab.set("time", json.int(time.unix()))
+    cab.set("crc", json.int(hash.crc32(data) as i64))
+    cab.set("size", json.int(data.len))
+    let contenido = "LICHSAVE1 " + cab.stringify() + "\n" + data
+    if not lich_fs_write_sync(tmp, contenido) => return false
+    if fs.read(tmp) != contenido                         // comprobar lo escrito
+        fs.remove(tmp)
+        return false
+    if fs.exists(f)
+        if fs.exists(bak) => fs.remove(bak)
+        if not fs.rename(f, bak) => return false
+    return fs.rename(tmp, f)
+
+fn _parse(texto: str, slot: i64) -> SaveData
+    if not texto.starts_with("LICHSAVE1 ") => return SaveData(slot: slot, error: "no es una partida de Lich")
+    let fin = texto.find("\n")
+    if fin < 0 => return SaveData(slot: slot, error: "partida cortada")
+    let cab = json.parse(texto[10..fin])
+    let data = texto[fin + 1..]
+    if data.len != cab.get("size").as_int() => return SaveData(slot: slot, error: "partida incompleta")
+    if hash.crc32(data) as i64 != cab.get("crc").as_int() => return SaveData(slot: slot, error: "partida dañada (la suma de control no coincide)")
+    return SaveData(true, slot, cab.get("version").as_int(), cab.get("time").as_int(), data)
+
+## Lee la ranura `slot`. Si está dañada o falta, intenta la copia anterior.
+fn read(slot: i64) -> SaveData
+    let f = _file(slot)
+    var r = SaveData(slot: slot, error: "no hay partida en la ranura $slot")
+    if fs.exists(f) => r = _parse(fs.read(f), slot)
+    if not r.ok and fs.exists(f + ".bak")
+        var b = _parse(fs.read(f + ".bak"), slot)
+        if b.ok
+            b.recovered = true
+            return b
+    return r
+
+## ¿Hay partida (buena) en la ranura?
+fn exists(slot: i64) -> bool => read(slot).ok
+
+## Borra una ranura (y su copia).
+fn delete(slot: i64)
+    let f = _file(slot)
+    for p in [f, f + ".bak", f + ".tmp"]
+        if fs.exists(p) => fs.remove(p)
+
+## Ranuras con partida, ordenadas, con su versión y fecha (sin los datos).
+fn slots() -> [SaveData]
+    var nums: [i64] = []
+    for nombre in fs.list(dir())
+        if nombre.starts_with("ranura_") and nombre.ends_with(".sav")
+            nums.push(nombre["ranura_".len..nombre.len - 4].to_int())
+    nums.sort()
+    var out: [SaveData] = []
+    for n in nums
+        var s = read(n)
+        s.data = ""
+        out.push(s)
+    return out
+
+test "guardar, leer, versión, copia y daños"
+    folder(path.join(os.env("TEMP") if os.is_windows() else "/tmp", "lich_prueba_partidas"))
+    delete(1)
+    delete(2)
+    assert(not exists(1))
+    assert(write(1, "{\"nivel\": 3}", version: 2))
+    let s = read(1)
+    assert(s.ok and s.version == 2 and s.data == "{\"nivel\": 3}")
+    assert(write(1, "{\"nivel\": 4}", version: 2))      // la de nivel 3 queda como copia
+    // dañar la ranura: se recupera la copia
+    let f = _file(1)
+    fs.write(f, fs.read(f).replace("4", "9"))
+    let r = read(1)
+    assert(r.ok and r.recovered and r.data == "{\"nivel\": 3}")
+    assert(write(2, "x"))
+    assert_eq(slots().len, 2)
+    delete(1)
+    delete(2)
+    assert_eq(slots().len, 0)

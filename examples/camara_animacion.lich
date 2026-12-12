@@ -1,0 +1,154 @@
+// Muestra de cámara y animación de Lich 0.2: un personaje original (un pequeño
+// farolero) que corre por un valle con parallax, cámara que le sigue con anticipación,
+// animaciones de 12 fotogramas con fundido, estiramiento al saltar y aterrizar,
+// partículas de polvo y una intro hecha con una secuencia. Todo el arte se genera aquí.
+//
+//   lich run examples/camara_animacion.lich     (← → correr, espacio saltar, C temblor)
+use game
+use camera
+use anim
+use seq
+use particles
+use tween
+use math
+
+const SUELO = 300.0
+var px = 200.0
+var py = SUELO
+var vx = 0.0
+var vy = 0.0
+var en_suelo = true
+var izquierda = false
+var polvo: particles.Emitter = nil
+
+// ---------------------------------------------------------------- arte generado
+fn farolero(fase: f64, corre: bool, salta: bool) -> [u32]
+    var px_: [u32] = []
+    let bote = (math.sin(fase * 2) * 1.5) if corre else math.sin(fase) * 0.6
+    for y in 0..24
+        for x in 0..16
+            let fx = x as f64 + 0.5
+            let fy = y as f64 + 0.5 + bote
+            var c = game.TRANSPARENT
+            // piernas: se cruzan al correr
+            let paso = math.sin(fase) * 3 if corre else 0.0
+            if fy > 17 and fy < 23 and ((fx - (6 + paso)).abs() < 1.2 or (fx - (10 - paso)).abs() < 1.2) => c = game.rgb(60, 50, 80)
+            if salta and fy > 17 and fy < 21 and fx > 5 and fx < 11 => c = game.rgb(60, 50, 80)
+            // cuerpo (abrigo)
+            if (fx - 8) * (fx - 8) / 16 + (fy - 13) * (fy - 13) / 25 < 1 => c = game.rgb(70, 110, 170)
+            // cabeza y gorro
+            if (fx - 8) * (fx - 8) + (fy - 6) * (fy - 6) < 12 => c = game.rgb(240, 200, 160)
+            if fy < 4.5 and (fx - 8).abs() < 3.5 => c = game.rgb(170, 60, 60)
+            if (fx - 9.5).abs() < 0.8 and (fy - 6).abs() < 0.8 => c = game.rgb(30, 30, 40)
+            // farol que se balancea
+            let fl = 13 + math.sin(fase + 1) * 1.2
+            if (fx - fl).abs() < 1.6 and (fy - 14).abs() < 2 => c = game.rgb(255, 220, 120)
+            px_.push(c)
+    return px_
+
+fn hoja() -> game.Image
+    // 3 filas de 12 fotogramas de 16x24: quieto, correr, saltar
+    let w = 16 * 12
+    let h = 24 * 3
+    var todo: [u32] = []
+    for i in 0..(w * h) => todo.push(game.TRANSPARENT)
+    for fila in 0..3
+        for f in 0..12
+            let fase = f as f64 / 12 * math.TAU
+            let cuadro = farolero(fase, fila == 1, fila == 2)
+            for y in 0..24
+                for x in 0..16 => todo[(fila * 24 + y) * w + f * 16 + x] = cuadro[y * 16 + x]
+    return game.image_from_pixels(w, h, todo)
+
+fn montes(c: u32, picos: f64, alto: i64) -> game.Image
+    let w = 320
+    var px_: [u32] = []
+    for y in 0..alto
+        for x in 0..w
+            let a = (x as f64 / w as f64) * math.TAU * picos
+            let cima = alto as f64 * (0.45 + 0.25 * math.sin(a) + 0.1 * math.sin(a * 3))     // periódico: sin cortes al repetir
+            px_.push(c if y as f64 > cima else game.TRANSPARENT)
+    return game.image_from_pixels(w, alto, px_)
+
+fn paso() => polvo.burst(4)
+
+// ---------------------------------------------------------------- juego
+fn main()
+    game.open(960, 540, "Lich · cámara y animación")
+    game.virtual_size(480, 270)
+    var cfg = particles.smoke()
+    cfg.rate = 0
+    cfg.life = 0.5
+    cfg.speed = 40
+    cfg.spread = 120
+    cfg.gravity = -20
+    cfg.sizes = [2.0, 4.0, 6.0]
+    cfg.colors = [game.rgba(200, 190, 170, 160), game.rgba(200, 190, 170, 0)]
+    polvo = particles.Emitter(0, 0, cfg)
+    var heroe = anim.Animator(hoja(), 16, 24)
+    heroe.add("quieto", row: 0, frames: 12, fps: 8)
+    heroe.add("correr", row: 1, frames: 12, fps: 18)
+    heroe.add("saltar", row: 2, frames: 12, fps: 14)
+    heroe.on_frame("correr", 3, paso)
+    heroe.on_frame("correr", 9, paso)
+    heroe.play("quieto")
+    var fondo = camera.Parallax()
+    fondo.add(montes(game.rgb(90, 100, 150), 2, 120), factor: 0.15, y: 90)
+    fondo.add(montes(game.rgb(60, 90, 90), 4, 100), factor: 0.4, y: 150)
+    var cam = camera.Camera2D(zoom: 1, smooth: 0.1)
+    cam.lookahead(70)
+    cam.deadzone(30, 40)
+    cam.limits(-2000, -400, 4000, 400)
+    cam.set(px, py - 60)
+    var intro = seq.Sequence()
+    intro.tween("titulo", -60, 40, 0.8, tween.out_back).wait(1.2).to("titulo", -60, 0.5)
+    while game.running()
+        let dt = game.dt() as f64
+        // movimiento
+        let dir = (1.0 if game.key_down(game.KEY_RIGHT) else 0.0) - (1.0 if game.key_down(game.KEY_LEFT) else 0.0)
+        vx += (dir * 220 - vx) * min(1.0, dt * 10)
+        if dir != 0 => izquierda = dir < 0
+        if en_suelo and game.key_pressed(game.KEY_SPACE)
+            vy = -360
+            en_suelo = false
+            heroe.squash(0.3)
+        vy += 900 * dt
+        px += vx * dt
+        py += vy * dt
+        if py >= SUELO
+            if not en_suelo
+                heroe.squash(-0.35)
+                polvo.x = px
+                polvo.y = SUELO
+                polvo.burst(14)
+            py = SUELO
+            vy = 0
+            en_suelo = true
+        if game.key_pressed(game.KEY_C) => cam.shake(6, 0.4)
+        // animación según el estado
+        if not en_suelo
+            heroe.play("saltar")
+        elif vx.abs() > 20
+            heroe.play("correr")
+        else
+            heroe.play("quieto")
+        heroe.speed = max(0.6, vx.abs() / 200) if en_suelo and vx.abs() > 20 else 1.0
+        polvo.x = px
+        polvo.y = SUELO
+        heroe.update(dt)
+        polvo.update(dt)
+        intro.update(dt)
+        cam.follow(px, py - 60)
+        cam.update(dt)
+        // dibujo
+        game.clear(game.rgb(150, 180, 220))
+        fondo.draw(cam)
+        cam.begin()
+        game.rect(cam.x - 400, SUELO, 800, 200, game.rgb(70, 110, 70))
+        for i in -20..60 => game.rect(i as f64 * 64, SUELO, 32, 4, game.rgb(90, 140, 80))
+        polvo.draw()
+        heroe.draw(px, py, scale: 2, flip_x: izquierda, origin_y: 1)
+        cam.end()
+        game.text_ex("[c=FFD166]El farolero[/c]", 240, intro.value("titulo", -60), size: 20, align: game.ALIGN_CENTER, outline: 1)
+        game.present()
+    game.close()

@@ -387,17 +387,22 @@ class Lexer:
         self.emit("str", parts, line, col)
 
     def _interp_closes(self):
-        """¿La interpolación que empieza en self.i ('{') se cierra con '}' en esta línea? ("{" a secas no)"""
+        """¿La interpolación que empieza en self.i ('{') se cierra con '}' en esta línea? ("{" a secas no)
+        Si dentro sólo hay un texto entre comillas ({"..."}), no es interpolación: así
+        "{" + x + "}" son dos textos con una llave cada uno, como se espera."""
         j = self.i + 1
         depth = 0
         src = self.src
         while j < len(src) and src[j] != "\n":
             ch = src[j]
             if ch == '"':
+                inicio = j
                 j += 1
                 while j < len(src) and src[j] != '"' and src[j] != "\n":
                     j += 2 if src[j] == "\\" else 1
                 if j >= len(src) or src[j] == "\n":
+                    return False
+                if inicio == self.i + 1 and depth == 0 and j + 1 < len(src) and src[j + 1] == "}":
                     return False
             elif ch in "([{":
                 depth += 1

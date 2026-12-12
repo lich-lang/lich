@@ -1,0 +1,419 @@
+// Banco de rendimiento de juegos 2D: ocho escenas reproducibles y sin intervención.
+//
+//   lich run tools/bench_juego.lich                       -> mide y muestra la tabla
+//   lich run tools/bench_juego.lich -- --docs             -> además la escribe en docs/19-rendimiento.md
+//   lich run tools/bench_juego.lich -- --fotogramas 120   -> menos fotogramas (más rápido, menos exacto)
+//   lich run tools/bench_juego.lich -- --solo mapa        -> una sola escena
+//
+// Esta herramienta se compila a sí misma en modo release (ARM64 nativo si hay Zig y el
+// equipo es ARM) y ejecuta cada escena en un proceso aparte, para que la memoria de una
+// no se mezcle con la de otra. Cada escena abre una ventana de 1280x720 sin vsync, se
+// calienta 30 fotogramas y mide los siguientes. Toda la simulación usa un paso fijo de
+// 1/60 s y una semilla fija: el trabajo es el mismo en cada ejecución y en cada equipo.
+//
+// Escenas:
+//   sprites     10 000 imágenes de 16x16 moviéndose y rebotando
+//   rects       50 000 rectángulos de colores
+//   textos       5 000 textos cortos
+//   particulas  20 000 partículas vivas (módulo particles)
+//   colisiones   5 000 cuerpos que chocan entre sí (physics.World con rejilla espacial)
+//   mapa        mapa de 500x500 casillas de 16 px (módulo tilemap) con cámara en movimiento
+//   mundo        2 000 cuerpos con gravedad, rampas y plataformas (physics.World)
+//   animaciones  5 000 personajes animados (módulo anim, 12 fotogramas con fundido)
+//
+// Medidas por escena: FPS medios, tiempo medio por fotograma, percentil 99 (el «peor»
+// fotograma típico: sólo el 1 % tarda más), memoria física máxima del proceso y
+// reservas de memoria del montón por fotograma (lo ideal es 0).
+use game
+use particles
+use physics
+use tilemap
+use rand
+use time
+use os
+use process
+use path
+use fs
+use math
+use anim
+
+const ESCENAS = ["sprites", "rects", "textos", "particulas", "colisiones", "mapa", "mundo", "animaciones"]
+const DESCRIPCION = ["a) 10 000 sprites en movimiento", "b) 50 000 rectángulos", "c) 5 000 textos",
+                     "d) 20 000 partículas", "e) 5 000 cuerpos colisionando", "f) mapa 500x500 con cámara móvil",
+                     "g) mundo: 2 000 cuerpos con gravedad, rampas y plataformas",
+                     "h) 5 000 personajes animados (12 fotogramas, fundido)"]
+const ANCHO = 1280
+const ALTO = 720
+const CALENTAR = 30
+const PASO: f32 = 1.0 / 60
+const VUELTAS = 3
+
+// ------------------------------------------------------------------ medición
+var tiempos: [f64] = []
+var t_anterior = 0.0
+var cuenta = 0
+var objetivo = 300
+var reservas = 0
+
+## Devuelve true mientras queden fotogramas por medir. Llamar una vez al principio de cada
+## fotograma: apunta lo que tardó el anterior (sin contar los de calentamiento).
+fn seguir() -> bool
+    if not game.running() => return false
+    let t = time.now()
+    if cuenta > CALENTAR
+        tiempos.push((t - t_anterior) * 1000)
+        reservas += game.allocations()
+    t_anterior = t
+    cuenta += 1
+    return tiempos.len < objetivo
+
+## Percentil p (0..100) de una lista de tiempos.
+fn percentil(v: [f64], p: f64) -> f64
+    if v.len == 0 => return 0
+    var orden = v.clone()
+    orden.sort()
+    var i = (math.ceil(p / 100 * orden.len as f64) as i64) - 1
+    if i < 0 => i = 0
+    if i >= orden.len => i = orden.len - 1
+    return orden[i]
+
+fn informar(nombre: str)
+    var suma = 0.0
+    for t in tiempos => suma += t
+    let media = suma / max(tiempos.len, 1) as f64
+    let fps = 1000 / media if media > 0 else 0.0
+    let p99 = percentil(tiempos, 99)
+    let pico = os.memory_peak() as f64 / 1mb
+    let res = reservas as f64 / max(tiempos.len, 1) as f64
+    print("RESULTADO $nombre;{fps:.1};{media:.3};{p99:.3};{pico:.1};{res:.1};$(tiempos.len)")
+
+// ------------------------------------------------------------------ escenas
+## Imagen original de 16x16: una gema redonda con brillo, generada con código.
+fn imagen_gema() -> game.Image
+    var px: [u32] = []
+    for y in 0..16
+        for x in 0..16
+            let dx = x as f64 - 7.5
+            let dy = y as f64 - 7.5
+            let d = math.sqrt(dx * dx + dy * dy)
+            if d > 7.5
+                px.push(game.TRANSPARENT)
+            elif dx + dy < -6
+                px.push(game.WHITE)
+            else
+                px.push(game.mix(game.CYAN, game.PURPLE, (d / 7.5) as f32))
+    return game.image_from_pixels(16, 16, px)
+
+fn escena_sprites()
+    let img = imagen_gema()
+    let n = 10000
+    var xs: [f64] = []
+    var ys: [f64] = []
+    var vx: [f64] = []
+    var vy: [f64] = []
+    for i in 0..n
+        xs.push(rand.range(0, ANCHO - 16))
+        ys.push(rand.range(0, ALTO - 16))
+        vx.push(rand.range(-200, 200))
+        vy.push(rand.range(-200, 200))
+    while seguir()
+        for i in 0..n
+            xs[i] += vx[i] * PASO
+            ys[i] += vy[i] * PASO
+            if xs[i] < 0 or xs[i] > ANCHO - 16 => vx[i] = -vx[i]
+            if ys[i] < 0 or ys[i] > ALTO - 16 => vy[i] = -vy[i]
+        game.clear(game.DARK)
+        for i in 0..n => img.draw(xs[i], ys[i])
+        game.present()
+
+fn escena_rects()
+    let n = 50000
+    var xs: [f64] = []
+    var ys: [f64] = []
+    var cs: [u32] = []
+    for i in 0..n
+        xs.push(rand.range(0, ANCHO - 8))
+        ys.push(rand.range(0, ALTO - 8))
+        cs.push(game.hsv(rand.range(0, 360) as f32, 0.7, 0.9))
+    var t = 0.0
+    while seguir()
+        t += PASO
+        let ox = math.sin(t) * 4
+        game.clear(game.DARK)
+        for i in 0..n => game.rect(xs[i] + ox, ys[i], 8, 8, cs[i])
+        game.present()
+
+fn escena_textos()
+    let n = 5000
+    var palabras: [str] = []
+    for i in 0..100 => palabras.push("Lich $i")
+    var xs: [f64] = []
+    var ys: [f64] = []
+    var ps: [i64] = []
+    for i in 0..n
+        xs.push(rand.range(0, ANCHO - 60))
+        ys.push(rand.range(0, ALTO - 16))
+        ps.push(rand.int(0, 99))
+    while seguir()
+        game.clear(game.DARK)
+        for i in 0..n => game.text(palabras[ps[i]], xs[i], ys[i], 14, game.WHITE)
+        game.present()
+
+fn escena_particulas()
+    let n = 20000
+    var fx = particles.System(max: n)
+    let colores = [game.ORANGE, game.YELLOW, game.RED, game.PINK]
+    while seguir()
+        // mantener siempre 20 000 partículas vivas
+        while fx.count() < n
+            let falta = min(n - fx.count(), 400)
+            fx.burst(rand.range(100, ANCHO - 100) as f32, rand.range(100, ALTO - 100) as f32, falta,
+                     colores[rand.int(0, 3)], velocidad: 220, vida: 1.0)
+        fx.update(PASO, gravedad: 300)
+        game.clear(game.DARK)
+        fx.draw()
+        game.present()
+
+fn escena_colisiones()
+    // 5 000 cuerpos en un mundo de physics: rejilla espacial, choques entre ellos (con
+    // rebote) y contra las cuatro paredes. (Hasta 0.1.1 esta escena comprobaba todos
+    // contra todos a mano: 12,5 millones de parejas por fotograma.)
+    let n = 5000
+    var mundo = physics.World(gravity: 0, cell: 24, iterations: 1)
+    mundo.add_box(-50, -50, ANCHO + 100, 50, is_static: true)
+    mundo.add_box(-50, ALTO, ANCHO + 100, 50, is_static: true)
+    mundo.add_box(-50, 0, 50, ALTO, is_static: true)
+    mundo.add_box(ANCHO, 0, 50, ALTO, is_static: true)
+    var cuerpos: [physics.Collider] = []
+    for i in 0..n
+        let c = mundo.add_box(rand.range(0, ANCHO - 6), rand.range(0, ALTO - 6), 6, 6)
+        c.vx = rand.range(-120, 120)
+        c.vy = rand.range(-120, 120)
+        c.restitution = 1
+        c.friction = 0
+        cuerpos.push(c)
+    while seguir()
+        mundo.step(PASO)
+        game.clear(game.DARK)
+        for c in cuerpos => game.rect(c.left(), c.top(), 6, 6, game.GREEN)
+        game.present()
+
+fn color_casilla(c: u8) -> u32
+    match c
+        '#' => return game.GRAY
+        '~' => return game.BLUE
+        '^' => return game.ORANGE
+        else => return game.rgb(40, 70, 50)
+
+fn escena_mapa()
+    let lado = 500
+    var mapa = tilemap.new_map(lado, lado, 16, '.')
+    let tipos = ['#', '~', '^', '.', '.', '.']
+    for cy in 0..lado
+        for cx in 0..lado
+            mapa.set(cx, cy, tipos[rand.int(0, 5)])
+    var t = 0.0
+    let centro = mapa.pixel_w() / 2
+    while seguir()
+        t += PASO
+        let cx = centro + math.cos(t * 0.5) * centro * 0.75
+        let cy = centro + math.sin(t * 0.7) * centro * 0.75
+        game.clear(game.BLACK)
+        game.camera_begin(cx, cy, 1)
+        mapa.draw_colors(color_casilla)
+        game.camera_end()
+        game.present()
+
+fn escena_mundo()
+    // 2 000 cuerpos (cajas, círculos y cápsulas) que caen y se amontonan sobre un suelo con
+    // rampas y plataformas de un solo sentido: gravedad, rejilla, apilado y rozamiento.
+    var mundo = physics.World(gravity: 900, cell: 32)
+    mundo.add_box(0, ALTO - 20, ANCHO, 20, is_static: true)
+    mundo.add_box(-20, 0, 20, ALTO, is_static: true)
+    mundo.add_box(ANCHO, 0, 20, ALTO, is_static: true)
+    mundo.add_polygon([0.0, 0, 300, 0, 0, -160], x: 0, y: ALTO - 20, is_static: true)
+    mundo.add_polygon([0.0, 0, 300, 0, 300, -160], x: ANCHO - 300, y: ALTO - 20, is_static: true)
+    for i in 0..6 => mundo.add_box(200 + i as f64 * 150, 260 + (i % 2) as f64 * 90, 110, 10, is_static: true, one_way: true)
+    var cuerpos: [physics.Collider] = []
+    for i in 0..2000
+        let x = rand.range(20, ANCHO - 40)
+        let y = rand.range(-2400, 200)
+        var c: physics.Collider = nil
+        match i % 3
+            0 => c = mundo.add_box(x, y, 8, 8)
+            1 => c = mundo.add_circle(x, y, 4)
+            else => c = mundo.add_capsule(x, y, 8, 14)
+        c.vx = rand.range(-60, 60)
+        cuerpos.push(c)
+    while seguir()
+        mundo.step(PASO)
+        game.clear(game.DARK)
+        for c in cuerpos
+            match c.shape
+                physics.SHAPE_CIRCLE => game.circle(c.x, c.y, 4, game.YELLOW)
+                physics.SHAPE_BOX => game.rect(c.left(), c.top(), 8, 8, game.GREEN)
+                else => game.round_rect(c.left(), c.top(), 8, 14, 4, game.CYAN)
+        game.present()
+
+var pisadas = 0
+fn pisada() => pisadas += 1
+
+fn escena_animaciones()
+    // 5 000 animadores independientes con una hoja de 12 fotogramas de 16x16: una carrera
+    // en bucle, un salto en ida y vuelta y un aviso de pisada en el fotograma 3. Cada uno
+    // cambia de animación de vez en cuando (con fundido cruzado).
+    var px: [u32] = []
+    for y in 0..16
+        for x in 0..(16 * 12)
+            let f = x / 16
+            let lx = x % 16
+            let dentro = (lx - 8).abs() + (y - 8).abs() < 4 + f % 4
+            px.push(game.mix(game.ORANGE, game.PURPLE, (f as f64 / 11) as f32) if dentro else game.TRANSPARENT)
+    let hoja = game.image_from_pixels(16 * 12, 16, px)
+    let n = 5000
+    var as_: [anim.Animator] = []
+    var xs: [f64] = []
+    var ys: [f64] = []
+    for i in 0..n
+        var a = anim.Animator(hoja, 16, 16)
+        a.add("correr", frames: 12, fps: 12)
+        a.add("saltar", frames: 12, fps: 16, pingpong: true)
+        a.on_frame("correr", 3, pisada)
+        a.play("correr" if i % 2 == 0 else "saltar")
+        a.update(rand.range(0, 1))
+        as_.push(a)
+        xs.push(rand.range(8, ANCHO - 8))
+        ys.push(rand.range(8, ALTO - 8))
+    var cuadro = 0
+    while seguir()
+        cuadro += 1
+        for i in 0..n
+            let a = as_[i]
+            if (i + cuadro) % 240 == 0 => a.play("saltar" if a.current() == "correr" else "correr")
+            a.update(PASO)
+        game.clear(game.DARK)
+        for i in 0..n => as_[i].draw(xs[i], ys[i])
+        game.present()
+
+fn ejecutar_escena(nombre: str)
+    rand.seed(20261211)
+    tiempos.reserve(objetivo)
+    game.open(ANCHO, ALTO, "bench_juego · $nombre")
+    game.vsync(false)
+    match nombre
+        "sprites" => escena_sprites()
+        "rects" => escena_rects()
+        "textos" => escena_textos()
+        "particulas" => escena_particulas()
+        "colisiones" => escena_colisiones()
+        "mapa" => escena_mapa()
+        "mundo" => escena_mundo()
+        "animaciones" => escena_animaciones()
+        else =>
+            eprint("escena desconocida: $nombre (válidas: $(ESCENAS.join(", ")))")
+            os.exit(2)
+    game.close()
+    informar(nombre)
+
+// ------------------------------------------------------------------ orquestador
+struct Medida
+    fps: f64
+    media: f64
+    p99: f64
+    pico: f64
+    reservas: f64
+    ok: bool
+
+fn ms(v: f64) -> str
+    if v >= 100 => return "{v:.0} ms"
+    if v >= 10 => return "{v:.1} ms"
+    return "{v:.2} ms"
+
+fn opcion(args: [str], nombre: str) -> str
+    for i in 0..args.len
+        if args[i] == nombre and i + 1 < args.len => return args[i + 1]
+    return ""
+
+fn hay(programa: str) -> bool => process.run("where " + programa if os.is_windows() else "which " + programa).ok()
+
+fn medir_escena(exe: str, nombre: str, fotogramas: i64) -> Medida
+    var vueltas: [Medida] = []
+    for v in 0..VUELTAS
+        let r = process.run("\"" + exe + "\" --escena " + nombre + " --fotogramas $fotogramas")
+        for linea in r.output.lines()
+            if not linea.starts_with("RESULTADO ") => continue
+            let p = linea["RESULTADO ".len..].split(";")
+            if p.len < 6 => continue
+            vueltas.push(Medida(p[1].to_float(), p[2].to_float(), p[3].to_float(), p[4].to_float(), p[5].to_float(), true))
+        if not r.ok()
+            eprint("  ✗ $nombre falló:\n$(r.output)")
+            return Medida(0, 0, 0, 0, 0, false)
+    if vueltas.len == 0 => return Medida(0, 0, 0, 0, 0, false)
+    // la vuelta mediana por tiempo medio (ni la mejor ni la peor)
+    var medias: [f64] = []
+    for m in vueltas => medias.push(m.media)
+    let mediana = percentil(medias, 50)
+    for m in vueltas
+        if m.media == mediana => return m
+    return vueltas[0]
+
+fn gpu() -> str
+    if not os.is_windows() => return ""
+    let r = process.run("powershell -NoProfile -Command \"(Get-CimInstance Win32_VideoController).Name\"")
+    return r.output.trim().replace("\r\n", ", ").replace("\n", ", ") if r.ok() else ""
+
+fn main()
+    let args = os.args()
+    let f = opcion(args, "--fotogramas")
+    if f != "" => objetivo = f.to_int()
+    let escena = opcion(args, "--escena")
+    if escena != ""
+        ejecutar_escena(escena)
+        return
+
+    let raiz = path.cwd()
+    let fuente = path.join(raiz, "tools/bench_juego.lich")
+    if not fs.exists(fuente)
+        eprint("ejecútalo desde la carpeta de Lich")
+        os.exit(1)
+    let tmp = path.join(os.env("TEMP") if os.is_windows() else "/tmp", "lich-bench")
+    fs.mkdir(tmp)
+    let exe = path.join(tmp, "bench_juego" + (".exe" if os.is_windows() else ""))
+    let lich = "python \"" + path.join(raiz, "compiler/lich.py") + "\"" if fs.exists(path.join(raiz, "compiler/lich.py")) else "lich"
+    let arm = os.env("PROCESSOR_IDENTIFIER").contains("ARM") or os.env("PROCESSOR_ARCHITECTURE") == "ARM64"
+    let destino = " --target windows-arm64" if hay("zig") and arm and os.is_windows() else ""
+    print("Compilando (release$(", ARM64 nativo" if destino != "" else ""))…")
+    let c = process.run(lich + " build --release" + destino + " \"" + fuente + "\" -o \"" + exe + "\"")
+    if not c.ok()
+        eprint("no se pudo compilar:\n$(c.output)")
+        os.exit(1)
+
+    let solo = opcion(args, "--solo")
+    print("Midiendo $objetivo fotogramas por escena, $VUELTAS vueltas (se toma la mediana)…")
+    var filas: [str] = ["| Escena | FPS | Tiempo medio | Peor (p99) | Memoria (pico) | Reservas/fotograma |", "|---|---|---|---|---|---|"]
+    for i in 0..ESCENAS.len
+        let nombre = ESCENAS[i]
+        if solo != "" and solo != nombre => continue
+        print("  · $nombre")
+        let m = medir_escena(exe, nombre, objetivo)
+        if m.ok
+            filas.push("| $(DESCRIPCION[i]) | **{m.fps:.0}** | $(ms(m.media)) | $(ms(m.p99)) | {m.pico:.0} MB | {m.reservas:.1} |")
+        else
+            filas.push("| $(DESCRIPCION[i]) | — | — | — | — | — |")
+    let cpu = os.env("PROCESSOR_IDENTIFIER")
+    let g = gpu()
+    let equipo = (cpu if cpu != "" else os.platform()) + (" · GPU: " + g if g != "" else "")
+    let tabla = filas.join("\n") + "\n\n*Equipo: " + equipo + " · ventana 1280x720 sin vsync · release" +
+                (", ARM64 nativo" if destino != "" else "") + " · $objetivo fotogramas tras $CALENTAR de calentamiento, mediana de $VUELTAS vueltas.*\n"
+    print("\n" + tabla)
+
+    if "--docs" in args
+        let doc = path.join(raiz, "docs/19-rendimiento.md")
+        let md = fs.read(doc)
+        let ini = md.find("<!-- juego:inicio -->")
+        let fin = md.find("<!-- juego:fin -->")
+        if ini < 0 or fin < 0
+            eprint("docs/19-rendimiento.md no tiene las marcas <!-- juego:inicio --> y <!-- juego:fin -->")
+            os.exit(1)
+        fs.write(doc, md[..ini + "<!-- juego:inicio -->".len] + "\n" + tabla + md[fin..])
+        print("✓ tabla actualizada en docs/19-rendimiento.md")

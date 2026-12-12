@@ -36,18 +36,30 @@ struct Map
     fn pixel_w(self) -> f64 => self.w as f64 * self.size
     fn pixel_h(self) -> f64 => self.h as f64 * self.size
 
-    ## Dibuja cada casilla con el color que devuelva la función.
+    # Primera y última (sin incluir) columna y fila visibles con la cámara actual.
+    fn _col0(self) -> i64 => max(0, (game.view_left() / self.size).floor() as i64)
+    fn _row0(self) -> i64 => max(0, (game.view_top() / self.size).floor() as i64)
+    fn _col1(self) -> i64 => min(self.w, (game.view_right() / self.size).floor() as i64 + 1)
+    fn _row1(self) -> i64 => min(self.h, (game.view_bottom() / self.size).floor() as i64 + 1)
+
+    ## Dibuja cada casilla visible con el color que devuelva la función (las que quedan
+    ## fuera de la cámara ni se recorren).
     fn draw_colors(self, color_of: fn(u8) -> u32)
-        for cy in 0..self.h
-            for cx in 0..self.w
+        let c0 = self._col0()
+        let c1 = self._col1()
+        for cy in self._row0()..self._row1()
+            for cx in c0..c1
                 let c = color_of(self.cells[cy * self.w + cx])
                 if c != 0 => game.rect(cx as f64 * self.size, cy as f64 * self.size, self.size, self.size, c)
 
     ## Dibuja usando una hoja de tiles: tile_of(c) devuelve el número de tile (-1 = nada).
+    ## Sólo recorre las casillas visibles.
     fn draw_tiles(self, sheet: game.Image, tile_px: f64, tile_of: fn(u8) -> i64)
         let per_row = (sheet.w as f64 / tile_px) as i64
-        for cy in 0..self.h
-            for cx in 0..self.w
+        let c0 = self._col0()
+        let c1 = self._col1()
+        for cy in self._row0()..self._row1()
+            for cx in c0..c1
                 let t = tile_of(self.cells[cy * self.w + cx])
                 if t < 0 => continue
                 let sx = (t % per_row) as f64 * tile_px
@@ -79,3 +91,424 @@ test "mapa"
     assert(m.solid_at(5, 5))
     assert_eq(m.at(15, 15), '@')
     assert_eq(m.find('@'), 4)
+
+# ======================================================================== mapas de Tiled
+# Mapas hechos con el editor Tiled (https://www.mapeditor.org), exportados como JSON
+# (.json/.tmj). Capas de casillas y de objetos, varios tilesets (también externos,
+# .tsj/.json), casillas animadas, volteos horizontal y vertical, y dibujo por trozos:
+# cada trozo de 32x32 casillas se dibuja una vez en un lienzo y luego se pinta entero.
+
+use json
+use fs
+use path
+use physics
+
+const FLIP_H: i64 = 0x80000000
+const FLIP_V: i64 = 0x40000000
+const FLIP_D: i64 = 0x20000000
+const GID_MASK: i64 = 0x1FFFFFFF
+
+## Un tileset: una imagen partida en casillas.
+struct Tileset
+    firstgid: i64
+    name: str
+    image: game.Image
+    tw: f64
+    th: f64
+    columns: i64
+    count: i64
+    margin: i64 = 0
+    spacing: i64 = 0
+
+## Una casilla animada: sus fotogramas (gid) y duraciones (s).
+struct TileAnim
+    gid: i64
+    frames: [i64]
+    durs: [f64]
+    total: f64
+
+## Un objeto de una capa de objetos (posición, tamaño, tipo y propiedades).
+struct TObject
+    id: i64
+    name: str
+    type: str
+    layer: str
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    keys: [str]
+    vals: [str]
+
+    ## Valor de una propiedad (como texto), o `default` si no la tiene.
+    fn prop(self, name: str, default: str = "") -> str
+        for i in 0..self.keys.len
+            if self.keys[i] == name => return self.vals[i]
+        return default
+    fn center_x(self) -> f64 => self.x + self.w / 2
+    fn center_y(self) -> f64 => self.y + self.h / 2
+
+## Una capa de casillas.
+class TileLayer
+    name: str
+    w: i64
+    h: i64
+    cells: [i64]                 # gid por casilla (0 = vacía), con los bits de volteo
+    visible: bool = true
+    opacity: f64 = 1
+    _chunks: [game.Canvas]
+    _dirty: [bool]
+    _anim: [i64]                 # casillas animadas de esta capa (índices)
+
+class TiledMap
+    w: i64
+    h: i64
+    tw: f64
+    th: f64
+    tilesets: [Tileset]
+    layers: [TileLayer]
+    objects: [TObject]
+    anims: [TileAnim]
+    ## Casillas por lado de cada trozo precargado.
+    chunk: i64 = 32
+    time: f64 = 0
+    _prop_gid: [i64]
+    _prop_key: [str]
+    _prop_val: [str]
+    _anim_of: Map<i64, i64>
+
+    fn pixel_w(self) -> f64 => self.w as f64 * self.tw
+    fn pixel_h(self) -> f64 => self.h as f64 * self.th
+
+    ## Posición de una capa por nombre (-1 si no existe).
+    fn layer_index(self, name: str) -> i64
+        for i in 0..self.layers.len
+            if self.layers[i].name == name => return i
+        return -1
+
+    fn _layer(self, name: str) -> TileLayer
+        let i = self.layer_index(name)
+        if i < 0
+            var nombres: [str] = []
+            for l in self.layers => nombres.push(l.name)
+            panic("tilemap: el mapa no tiene la capa '$name' (tiene: $(nombres.join(", ")))")
+        return self.layers[i]
+
+    ## gid de la casilla (x, y) de una capa (0 si está vacía o fuera), sin bits de volteo.
+    fn get(self, layer: str, x: i64, y: i64) -> i64
+        let l = self._layer(layer)
+        if x < 0 or y < 0 or x >= l.w or y >= l.h => return 0
+        return l.cells[y * l.w + x] & GID_MASK
+
+    ## Cambia una casilla (y vuelve a preparar su trozo cuando se dibuje).
+    fn set(self, layer: str, x: i64, y: i64, gid: i64)
+        let l = self._layer(layer)
+        if x < 0 or y < 0 or x >= l.w or y >= l.h => return
+        l.cells[y * l.w + x] = gid
+        let cpf = (l.w + self.chunk - 1) / self.chunk
+        let k = (y / self.chunk) * cpf + x / self.chunk
+        if k < l._dirty.len => l._dirty[k] = true
+        self._scan_anim(l)
+
+    ## Casilla del mundo (px, py) en coordenadas de casilla.
+    fn cell_x(self, px: f64) -> i64 => (px / self.tw).floor() as i64
+    fn cell_y(self, py: f64) -> i64 => (py / self.th).floor() as i64
+
+    ## Primer objeto con ese nombre (si no hay, uno con nombre "").
+    fn object(self, name: str) -> TObject
+        for o in self.objects
+            if o.name == name => return o
+        return TObject(-1, "", "", "", 0, 0, 0, 0, [], [])
+    ## Objetos de un tipo (o clase, en Tiled 1.9+).
+    fn objects_of(self, type: str) -> [TObject]
+        var out: [TObject] = []
+        for o in self.objects
+            if o.type == type => out.push(o)
+        return out
+
+    ## Propiedad de una casilla del tileset (texto), por gid.
+    fn tile_prop(self, gid: i64, name: str, default: str = "") -> str
+        let g = gid & GID_MASK
+        for i in 0..self._prop_gid.len
+            if self._prop_gid[i] == g and self._prop_key[i] == name => return self._prop_val[i]
+        return default
+
+    ## Casillas no vacías de una capa como rejilla de 0 y 1 (para physics.add_grid o nav).
+    fn solid_cells(self, layer: str) -> [i64]
+        let l = self._layer(layer)
+        var out: [i64] = []
+        out.reserve(l.w * l.h)
+        for c in l.cells => out.push(1 if (c & GID_MASK) != 0 else 0)
+        return out
+
+    ## Pone las casillas de una capa en un mundo de physics como cuerpos fijos unidos en
+    ## rectángulos. Las casillas cuya propiedad "one_way" es true se vuelven plataformas de
+    ## un solo sentido. Devuelve cuántos cuerpos creó.
+    fn add_to_world(self, world: physics.World, layer: str) -> i64
+        let l = self._layer(layer)
+        var solidas: [i64] = []
+        var una: [i64] = []
+        for c in l.cells
+            let g = c & GID_MASK
+            let ow = g != 0 and self.tile_prop(g, "one_way") == "true"
+            solidas.push(1 if g != 0 and not ow else 0)
+            una.push(1 if ow else 0)
+        return world.add_grid(solidas, l.w, l.h, self.tw, self.th) + world.add_grid(una, l.w, l.h, self.tw, self.th, one_way: true)
+
+    fn _tileset_of(self, gid: i64) -> i64
+        var mejor = -1
+        for i in 0..self.tilesets.len
+            if self.tilesets[i].firstgid <= gid and (mejor < 0 or self.tilesets[i].firstgid > self.tilesets[mejor].firstgid) => mejor = i
+        return mejor
+
+    fn _draw_gid(self, raw: i64, x: f64, y: f64, tint: u32)
+        var g = raw & GID_MASK
+        if g == 0 => return
+        if self._anim_of.has(g)
+            let a = self.anims[self._anim_of[g]]
+            var t = self.time % a.total if a.total > 0 else 0.0
+            for k in 0..a.frames.len
+                if t < a.durs[k]
+                    g = a.frames[k]
+                    break
+                t -= a.durs[k]
+        let ti = self._tileset_of(g)
+        if ti < 0 => return
+        let ts = self.tilesets[ti]
+        let local = g - ts.firstgid
+        let cols = max(1, ts.columns)
+        let sx = (ts.margin + (local % cols) * (ts.tw as i64 + ts.spacing)) as f64
+        let sy = (ts.margin + (local / cols) * (ts.th as i64 + ts.spacing)) as f64
+        game.lich_cv_image_ex2(ts.image.id, sx, sy, ts.tw, ts.th, x, y + self.th - ts.th, ts.tw, ts.th, 0,
+                               (raw & FLIP_H) != 0, (raw & FLIP_V) != 0, tint, 0, 0)
+
+    fn _scan_anim(self, l: TileLayer)
+        l._anim.clear()
+        if self.anims.len == 0 => return
+        for i in 0..l.cells.len
+            if self._anim_of.has(l.cells[i] & GID_MASK) => l._anim.push(i)
+
+    ## Avanza las casillas animadas.
+    fn update(self, dt: f64) => self.time += dt
+
+    ## Dibuja todas las capas visibles (llámalo dentro de la cámara).
+    fn draw(self)
+        for l in self.layers
+            if l.visible => self._draw_layer(l)
+
+    ## Dibuja una capa por nombre.
+    fn draw_layer(self, name: str) => self._draw_layer(self._layer(name))
+
+    fn _draw_layer(self, l: TileLayer)
+        let cs = self.chunk
+        let cpf = (l.w + cs - 1) / cs
+        let cpc = (l.h + cs - 1) / cs
+        if l._chunks.len == 0
+            for k in 0..(cpf * cpc)
+                l._chunks.push(nil)
+                l._dirty.push(true)
+        let tint = game.fade(game.WHITE, l.opacity as f32)
+        let cw = cs as f64 * self.tw
+        let ch = cs as f64 * self.th
+        let k0x = max(0, (game.view_left() / cw).floor() as i64)
+        let k0y = max(0, (game.view_top() / ch).floor() as i64)
+        let k1x = min(cpf - 1, (game.view_right() / cw).floor() as i64)
+        let k1y = min(cpc - 1, (game.view_bottom() / ch).floor() as i64)
+        for ky in k0y..=k1y
+            for kx in k0x..=k1x
+                let k = ky * cpf + kx
+                if l._dirty[k] or l._chunks[k] == nil
+                    if l._chunks[k] == nil => l._chunks[k] = game.Canvas(cw as i64, ch as i64)
+                    let lienzo = l._chunks[k]
+                    if not lienzo.ok() => continue
+                    lienzo.begin()
+                    lienzo.clear()
+                    for y in 0..cs
+                        let cy = ky * cs + y
+                        if cy >= l.h => break
+                        for x in 0..cs
+                            let cx = kx * cs + x
+                            if cx >= l.w => break
+                            let raw = l.cells[cy * l.w + cx]
+                            if raw == 0 or self._anim_of.has(raw & GID_MASK) => continue
+                            self._draw_gid(raw, x as f64 * self.tw, y as f64 * self.th, game.WHITE)
+                    lienzo.end()
+                    l._dirty[k] = false
+                l._chunks[k].draw(kx as f64 * cw, ky as f64 * ch, tint)
+        // las animadas se dibujan cada vez (sólo las que se ven)
+        for i in l._anim
+            let x = (i % l.w) as f64 * self.tw
+            let y = (i / l.w) as f64 * self.th
+            if game.visible(x, y, self.tw, self.th) => self._draw_gid(l.cells[i], x, y, tint)
+
+    ## Autotiles: cambia cada casilla no vacía de la capa por la variante que le toca según
+    ## sus vecinas. mode 16: base + (N 1, E 2, S 4, O 8) para tilesets de 16 piezas;
+    ## mode 47: base + índice "blob" de 47 piezas (también cuenta las esquinas).
+    ## edges: true = fuera del mapa cuenta como lleno (sin bordes en los límites).
+    fn autotile(self, layer: str, base: i64, mode: i64 = 16, edges: bool = true)
+        requires mode == 16 or mode == 47, "tilemap.autotile: mode debe ser 16 o 47"
+        let l = self._layer(layer)
+        var lleno: [bool] = []
+        for c in l.cells => lleno.push((c & GID_MASK) != 0)
+        for y in 0..l.h
+            for x in 0..l.w
+                if not lleno[y * l.w + x] => continue
+                let m = _neighbors(lleno, l.w, l.h, x, y, edges)
+                let g = base + (_mask16(m) if mode == 16 else _blob47(m))
+                l.cells[y * l.w + x] = g
+        for k in 0..l._dirty.len => l._dirty[k] = true
+        self._scan_anim(l)
+
+# vecinas en 8 bits: N 1, NE 2, E 4, SE 8, S 16, SO 32, O 64, NO 128
+fn _neighbors(lleno: [bool], w: i64, h: i64, x: i64, y: i64, edges: bool) -> i64
+    let dx = [0, 1, 1, 1, 0, -1, -1, -1]
+    let dy = [-1, -1, 0, 1, 1, 1, 0, -1]
+    var m = 0
+    for k in 0..8
+        let nx = x + dx[k]
+        let ny = y + dy[k]
+        let dentro = nx >= 0 and ny >= 0 and nx < w and ny < h
+        if (dentro and lleno[ny * w + nx]) or (not dentro and edges) => m |= 1 << k
+    return m
+
+fn _mask16(m: i64) -> i64 => ((m >> 0) & 1) | (((m >> 2) & 1) << 1) | (((m >> 4) & 1) << 2) | (((m >> 6) & 1) << 3)
+
+# Índice 0..46 del autotile "blob": las esquinas sólo cuentan si sus dos lados están llenos.
+var _blob_tabla: [i64] = []
+fn _blob47(m: i64) -> i64
+    if _blob_tabla.len == 0
+        var usados: [i64] = []
+        for v in 0..256 => usados.push(-1)
+        var unicos: [i64] = []
+        for v in 0..256
+            let r = _reduce(v)
+            if not (r in unicos) => unicos.push(r)
+        unicos.sort()
+        for v in 0..256 => _blob_tabla.push(unicos.index_of(_reduce(v)))
+    return _blob_tabla[m & 255]
+
+fn _reduce(m: i64) -> i64
+    var r = m & (1 | 4 | 16 | 64)
+    if (m & 2) != 0 and (m & 1) != 0 and (m & 4) != 0 => r |= 2
+    if (m & 8) != 0 and (m & 4) != 0 and (m & 16) != 0 => r |= 8
+    if (m & 32) != 0 and (m & 16) != 0 and (m & 64) != 0 => r |= 32
+    if (m & 128) != 0 and (m & 64) != 0 and (m & 1) != 0 => r |= 128
+    return r
+
+## Carga un mapa de Tiled exportado como JSON (.json o .tmj). Las imágenes de los tilesets
+## se buscan junto al mapa (o junto a su .tsj si el tileset es externo).
+fn load_tiled(map_path: str) -> TiledMap
+    if not fs.exists(map_path) => panic("tilemap.load_tiled: no existe el archivo '$map_path'")
+    return from_tiled_json(fs.read(map_path), path.dir(map_path), true)
+
+## Igual que load_tiled, desde el texto JSON. images: false no carga las imágenes (pruebas).
+fn from_tiled_json(text: str, base_dir: str, images: bool = true) -> TiledMap
+    let doc = json.parse(text)
+    if not doc.has("layers") or not doc.has("tilewidth")
+        panic("tilemap: el JSON no parece un mapa de Tiled (le faltan \"layers\" o \"tilewidth\")")
+    if doc.get("infinite").as_bool() => panic("tilemap: los mapas infinitos de Tiled aún no se pueden cargar; desmarca \"Infinito\" en las propiedades del mapa")
+    var m = TiledMap(w: doc.get("width").as_int(), h: doc.get("height").as_int(), tw: doc.get("tilewidth").as_float(),
+                     th: doc.get("tileheight").as_float())
+    let tss = doc.get("tilesets")
+    for i in 0..tss.len()
+        var t = tss.at(i)
+        var dir_ts = base_dir
+        let firstgid = t.get("firstgid").as_int()
+        if t.has("source")
+            let ruta = path.join(base_dir, t.get("source").as_str())
+            if not fs.exists(ruta) => panic("tilemap: no se encuentra el tileset externo '$ruta'")
+            if not (ruta.ends_with(".json") or ruta.ends_with(".tsj"))
+                panic("tilemap: el tileset '$ruta' está en XML (.tsx); expórtalo como JSON (.tsj) desde Tiled")
+            t = json.parse(fs.read(ruta))
+            dir_ts = path.dir(ruta)
+        var img = game.Image(0, t.get("imagewidth").as_int(), t.get("imageheight").as_int())
+        if images
+            let ruta_img = path.join(dir_ts, t.get("image").as_str())
+            img = game.load_image(ruta_img)
+            if not img.ok() => panic("tilemap: no se pudo cargar la imagen del tileset '$ruta_img'")
+        m.tilesets.push(Tileset(firstgid, t.get("name").as_str(), img, t.get("tilewidth").as_float(), t.get("tileheight").as_float(),
+                                t.get("columns").as_int(), t.get("tilecount").as_int(), t.get("margin").int_or(0), t.get("spacing").int_or(0)))
+        let tiles = t.get("tiles")
+        for k in 0..tiles.len()
+            let tile = tiles.at(k)
+            let gid = firstgid + tile.get("id").as_int()
+            let props = tile.get("properties")
+            for p in 0..props.len()
+                m._prop_gid.push(gid)
+                m._prop_key.push(props.at(p).get("name").as_str())
+                m._prop_val.push(props.at(p).get("value").as_str())
+            let an = tile.get("animation")
+            if an.len() > 0
+                var a = TileAnim(gid, [], [], 0)
+                for f in 0..an.len()
+                    a.frames.push(firstgid + an.at(f).get("tileid").as_int())
+                    let d = an.at(f).get("duration").as_float() / 1000
+                    a.durs.push(d)
+                    a.total += d
+                m._anim_of[gid] = m.anims.len
+                m.anims.push(a)
+    _layers(m, doc.get("layers"), "")
+    for l in m.layers => m._scan_anim(l)
+    return m
+
+fn _layers(m: TiledMap, layers: json.Value, prefix: str)
+    for i in 0..layers.len()
+        let l = layers.at(i)
+        let tipo = l.get("type").as_str()
+        let nombre = prefix + l.get("name").as_str()
+        if tipo == "tilelayer"
+            var capa = TileLayer(nombre, l.get("width").as_int(), l.get("height").as_int(), visible: l.get("visible").as_bool() or not l.has("visible"),
+                                 opacity: l.get("opacity").as_float() if l.has("opacity") else 1.0)
+            let d = l.get("data")
+            if d.is_string() => panic("tilemap: la capa '$nombre' está comprimida; en Tiled, elige formato de capa \"CSV\" al exportar")
+            capa.cells.reserve(d.len())
+            for k in 0..d.len() => capa.cells.push(d.at(k).as_float() as i64)
+            m.layers.push(capa)
+        elif tipo == "objectgroup"
+            let objs = l.get("objects")
+            for k in 0..objs.len()
+                let o = objs.at(k)
+                var obj = TObject(o.get("id").as_int(), o.get("name").as_str(), o.get("type").str_or(o.get("class").str_or("")), nombre,
+                                  o.get("x").as_float(), o.get("y").as_float(), o.get("width").as_float(), o.get("height").as_float(), [], [])
+                let props = o.get("properties")
+                for p in 0..props.len()
+                    obj.keys.push(props.at(p).get("name").as_str())
+                    obj.vals.push(props.at(p).get("value").as_str())
+                m.objects.push(obj)
+        elif tipo == "group"
+            _layers(m, l.get("layers"), nombre + "/")
+
+test "Tiled: capas, objetos, propiedades, animaciones y colisiones"
+    let texto = r"""{"width": 4, "height": 3, "tilewidth": 16, "tileheight": 16, "infinite": false,
+      "tilesets": [{"firstgid": 1, "name": "campo", "image": "campo.png", "imagewidth": 64, "imageheight": 16,
+                    "tilewidth": 16, "tileheight": 16, "columns": 4, "tilecount": 4,
+                    "tiles": [{"id": 2, "properties": [{"name": "one_way", "type": "bool", "value": true}]},
+                              {"id": 3, "animation": [{"tileid": 3, "duration": 100}, {"tileid": 0, "duration": 100}]}]}],
+      "layers": [{"type": "tilelayer", "name": "suelo", "width": 4, "height": 3, "data": [0, 0, 3, 3, 0, 0, 0, 4, 1, 1, 1, 2147483649]},
+                 {"type": "objectgroup", "name": "cosas", "objects": [{"id": 7, "name": "jugador", "type": "spawn", "x": 8, "y": 20,
+                   "width": 16, "height": 16, "properties": [{"name": "vidas", "type": "int", "value": 3}]}]}]}"""
+    let m = from_tiled_json(texto, ".", false)
+    assert_eq(m.layers.len, 1)
+    assert_eq(m.get("suelo", 3, 2), 1)                  // con volteo horizontal, el gid es 1
+    assert_eq(m.object("jugador").prop("vidas"), "3")
+    assert_eq(m.objects_of("spawn").len, 1)
+    assert_eq(m.tile_prop(3, "one_way"), "true")
+    assert_eq(m.anims.len, 1)
+    assert_eq(m.layers[0]._anim.len, 1)                 // la casilla (3, 1) es animada
+    var w = physics.World()
+    assert_eq(m.add_to_world(w, "suelo"), 3)            // fila de abajo + casilla animada + plataforma (2 casillas)
+
+test "autotiles de 16 y de 47"
+    let texto = r"""{"width": 3, "height": 3, "tilewidth": 8, "tileheight": 8, "tilesets": [],
+      "layers": [{"type": "tilelayer", "name": "t", "width": 3, "height": 3, "data": [0, 1, 0, 1, 1, 1, 0, 1, 0]}]}"""
+    var m = from_tiled_json(texto, ".", false)
+    m.autotile("t", 100, mode: 16, edges: false)
+    assert_eq(m.get("t", 1, 1), 115)                  // cruz: N E S O
+    assert_eq(m.get("t", 1, 0), 104)                  // arriba: sólo S
+    var b = from_tiled_json(texto, ".", false)
+    b.autotile("t", 0, mode: 47, edges: false)
+    assert_eq(_blob_tabla.len, 256)
+    var distintos: [i64] = []
+    for v in _blob_tabla
+        if not (v in distintos) => distintos.push(v)
+    assert_eq(distintos.len, 47)

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <time.h>
 #include <ctype.h>
+#include <errno.h>
 #include <sys/stat.h>
 
 #ifdef _WIN32
@@ -29,6 +30,7 @@
   #include <sys/ioctl.h>
   #include <sys/select.h>
   #include <sys/wait.h>
+  #include <signal.h>
   #include <limits.h>
 #endif
 
@@ -183,13 +185,10 @@ lich_str lich_proc_output(lich_str cmd, int64_t* code) {
     return lich_sb_end();
 #endif
 }
-/* Lanza un programa con argumentos (sin pasar por la shell), heredando la consola,
- * y espera a que termine. Devuelve su código de salida (-1 si no se pudo lanzar). */
-int64_t lich_proc_spawn(lich_str exe, lich_list args) {
-#if defined(LICH_NO_PROCESS) || defined(__wasi__)
-    (void)exe; (void)args; return -1;
-#elif defined(_WIN32)
-    /* línea de comandos con las reglas de comillas de Windows (CommandLineToArgvW) */
+#if defined(_WIN32) && !defined(LICH_NO_PROCESS)
+/* Línea de comandos con las reglas de comillas de Windows (CommandLineToArgvW), en UTF-16.
+ * Devuelve memoria de malloc: la libera quien llama. */
+static wchar_t* proc_cmdline(lich_str exe, lich_list args) {
     size_t cap = (size_t)exe.len + 8; for (int64_t i = 0; i < args.len; i++) cap += (size_t)((lich_str*)args.data)[i].len * 2 + 4;
     char* cmd = (char*)malloc(cap); size_t o = 0;
     for (int64_t i = -1; i < args.len; i++) {
@@ -211,6 +210,35 @@ int64_t lich_proc_spawn(lich_str exe, lich_list args) {
     int wn = MultiByteToWideChar(CP_UTF8, 0, cmd, -1, NULL, 0);
     wchar_t* wcmd = (wchar_t*)malloc((size_t)wn * sizeof(wchar_t)); MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd, wn);
     free(cmd);
+    return wcmd;
+}
+#elif !defined(LICH_NO_PROCESS) && !defined(__wasi__)
+#include <fcntl.h>
+/* out_fd >= 0: la salida y los errores del hijo van a ese descriptor (una tubería). */
+static pid_t proc_fork_exec2(lich_str exe, lich_list args, int out_fd, int close_fd) {
+    char** argv = (char**)calloc((size_t)args.len + 2, sizeof(char*));
+    argv[0] = strdup(lich_str_cstr(exe));
+    for (int64_t i = 0; i < args.len; i++) argv[i + 1] = strdup(lich_str_cstr(((lich_str*)args.data)[i]));
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (out_fd >= 0) { dup2(out_fd, 1); dup2(out_fd, 2); close(out_fd); if (close_fd >= 0) close(close_fd); }
+        execvp(argv[0], argv); _exit(127);
+    }
+    for (int64_t i = 0; i <= args.len; i++) free(argv[i]);
+    free(argv);
+    return pid;
+}
+static pid_t proc_fork_exec(lich_str exe, lich_list args) { return proc_fork_exec2(exe, args, -1, -1); }
+#endif
+
+/* Lanza un programa con argumentos (sin pasar por la shell), heredando la consola,
+ * y espera a que termine. Devuelve su código de salida (-1 si no se pudo lanzar). */
+int64_t lich_proc_spawn(lich_str exe, lich_list args) {
+#if defined(LICH_NO_PROCESS) || defined(__wasi__)
+    (void)exe; (void)args; return -1;
+#elif defined(_WIN32)
+    wchar_t* wcmd = proc_cmdline(exe, args);
     STARTUPINFOW si; PROCESS_INFORMATION pi; memset(&si, 0, sizeof si); si.cb = sizeof si;
     fflush(stdout);
     if (!CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) { free(wcmd); return -1; }
@@ -222,16 +250,146 @@ int64_t lich_proc_spawn(lich_str exe, lich_list args) {
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
     return (int64_t)(int32_t)rc;
 #else
-    char** argv = (char**)calloc((size_t)args.len + 2, sizeof(char*));
-    argv[0] = strdup(lich_str_cstr(exe));
-    for (int64_t i = 0; i < args.len; i++) argv[i + 1] = strdup(lich_str_cstr(((lich_str*)args.data)[i]));
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid == 0) { execvp(argv[0], argv); _exit(127); }
+    pid_t pid = proc_fork_exec(exe, args);
     int st = 0;
     if (pid < 0 || waitpid(pid, &st, 0) < 0) return -1;
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 #endif
+}
+
+/* ---- procesos en segundo plano (process.start) ------------------------------------
+ * Cada proceso lanzado ocupa una casilla de una tabla que crece sola; el número de
+ * casilla (desde 1) es lo que guarda el struct Proc de Lich. */
+typedef struct {
+#if defined(_WIN32)
+    HANDLE h, rd;                    /* rd: tubería con lo que escribe (si se captura) */
+#else
+    long pid; int rd;
+#endif
+    int64_t os_pid; int done; int64_t code;
+    int capture, eof; char* buf; int64_t blen, bcap, bpos;   /* salida recogida; bpos: lo ya devuelto por read() */
+} lich_proc_t;
+static lich_proc_t* g_procs; static int64_t g_nprocs, g_cprocs;
+
+static lich_proc_t* proc_get(int64_t id) { return (id >= 1 && id <= g_nprocs) ? &g_procs[id - 1] : NULL; }
+
+int64_t lich_proc_start2(lich_str exe, lich_list args, bool capture) {
+#if defined(LICH_NO_PROCESS) || defined(__wasi__)
+    (void)exe; (void)args; (void)capture; return 0;
+#else
+    lich_proc_t pr; memset(&pr, 0, sizeof pr); pr.capture = capture;
+#if defined(_WIN32)
+    wchar_t* wcmd = proc_cmdline(exe, args);
+    STARTUPINFOW si; PROCESS_INFORMATION pi; memset(&si, 0, sizeof si); si.cb = sizeof si;
+    HANDLE wr = NULL;
+    if (capture) {
+        SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+        if (!CreatePipe(&pr.rd, &wr, &sa, 0)) { free(wcmd); return 0; }
+        SetHandleInformation(pr.rd, HANDLE_FLAG_INHERIT, 0);   /* el hijo sólo hereda el lado de escribir */
+        si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = wr; si.hStdError = wr; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    }
+    fflush(stdout);
+    BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, capture ? CREATE_NO_WINDOW : 0, NULL, NULL, &si, &pi);
+    free(wcmd);
+    if (wr) CloseHandle(wr);
+    if (!ok) { if (pr.rd) CloseHandle(pr.rd); return 0; }
+    CloseHandle(pi.hThread);
+    pr.h = pi.hProcess; pr.os_pid = (int64_t)pi.dwProcessId;
+#else
+    int fds[2] = { -1, -1 };
+    if (capture && pipe(fds) != 0) return 0;
+    pid_t pid = proc_fork_exec2(exe, args, capture ? fds[1] : -1, capture ? fds[0] : -1);
+    if (capture) { close(fds[1]); pr.rd = fds[0]; fcntl(pr.rd, F_SETFL, fcntl(pr.rd, F_GETFL) | O_NONBLOCK); }
+    else pr.rd = -1;
+    if (pid < 0) { if (capture) close(pr.rd); return 0; }
+    pr.pid = (long)pid; pr.os_pid = (int64_t)pid;
+#endif
+    if (g_nprocs == g_cprocs) {
+        g_cprocs = g_cprocs ? g_cprocs * 2 : 8;
+        g_procs = (lich_proc_t*)realloc(g_procs, (size_t)g_cprocs * sizeof *g_procs);
+    }
+    g_procs[g_nprocs++] = pr;
+    return g_nprocs;
+#endif
+}
+
+int64_t lich_proc_start(lich_str exe, lich_list args) { return lich_proc_start2(exe, args, false); }
+
+/* Lee lo que haya escrito el proceso. block = 1: hasta que cierre su salida. */
+static void proc_drain(lich_proc_t* p, int block) {
+    if (!p || !p->capture || p->eof) return;
+    char tmp[4096];
+    for (;;) {
+        long got = 0;
+#if defined(LICH_NO_PROCESS) || defined(__wasi__)
+        p->eof = 1; return;
+#elif defined(_WIN32)
+        DWORD avail = 0;
+        if (!PeekNamedPipe(p->rd, NULL, 0, NULL, &avail, NULL)) { p->eof = 1; CloseHandle(p->rd); p->rd = NULL; return; }
+        if (avail == 0 && !block) return;
+        DWORD n = 0;
+        if (!ReadFile(p->rd, tmp, avail > 0 && avail < sizeof tmp ? avail : sizeof tmp, &n, NULL) || n == 0) { p->eof = 1; CloseHandle(p->rd); p->rd = NULL; return; }
+        got = (long)n;
+#else
+        ssize_t n = read(p->rd, tmp, sizeof tmp);
+        if (n == 0) { p->eof = 1; close(p->rd); p->rd = -1; return; }
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) { if (!block) return; usleep(1000); continue; }
+            p->eof = 1; close(p->rd); p->rd = -1; return;
+        }
+        got = (long)n;
+#endif
+        if (p->blen + got + 1 > p->bcap) { p->bcap = (p->blen + got + 1) * 2; p->buf = (char*)realloc(p->buf, (size_t)p->bcap); }
+        memcpy(p->buf + p->blen, tmp, (size_t)got); p->blen += got;
+    }
+}
+
+/* Comprueba sin esperar (block = 0) o esperando (block = 1) si terminó. */
+static void proc_poll(lich_proc_t* p, int block) {
+    if (!p || p->done) return;
+    proc_drain(p, block);                /* con captura, vaciar la tubería antes de esperar (si no, el hijo se bloquea) */
+#if defined(LICH_NO_PROCESS) || defined(__wasi__)
+    (void)block; p->done = 1; p->code = -1;
+#elif defined(_WIN32)
+    if (WaitForSingleObject(p->h, block ? INFINITE : 0) != WAIT_OBJECT_0) return;
+    DWORD rc = 0; GetExitCodeProcess(p->h, &rc);
+    CloseHandle(p->h); p->h = NULL;
+    p->done = 1; p->code = (int64_t)(int32_t)rc;
+#else
+    int st = 0; pid_t r = waitpid((pid_t)p->pid, &st, block ? 0 : WNOHANG);
+    if (r == 0) return;
+    p->done = 1;
+    p->code = r < 0 ? -1 : (WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+#endif
+}
+
+bool lich_proc_running(int64_t id) { lich_proc_t* p = proc_get(id); proc_poll(p, 0); return p && !p->done; }
+int64_t lich_proc_wait(int64_t id) { lich_proc_t* p = proc_get(id); if (!p) return -1; proc_poll(p, 1); return p->code; }
+int64_t lich_proc_os_pid(int64_t id) { lich_proc_t* p = proc_get(id); return p ? p->os_pid : 0; }
+/* Lo nuevo que escribió el proceso desde la última llamada (sin esperar). */
+lich_str lich_proc_read(int64_t id) {
+    lich_proc_t* p = proc_get(id); if (!p || !p->capture) return LICH_S("");
+    proc_drain(p, 0);
+    lich_str r = tmp_str(p->buf ? p->buf + p->bpos : "", p->blen - p->bpos); p->bpos = p->blen; return r;
+}
+/* Todo lo que ha escrito hasta ahora (si ya terminó, todo). */
+lich_str lich_proc_captured(int64_t id) {
+    lich_proc_t* p = proc_get(id); if (!p || !p->capture) return LICH_S("");
+    proc_drain(p, p->done);
+    return tmp_str(p->buf ? p->buf : "", p->blen);
+}
+bool lich_proc_kill(int64_t id) {
+    lich_proc_t* p = proc_get(id); proc_poll(p, 0);
+    if (!p || p->done) return false;
+#if defined(LICH_NO_PROCESS) || defined(__wasi__)
+    return false;
+#elif defined(_WIN32)
+    if (!TerminateProcess(p->h, 1)) return false;
+#else
+    if (kill((pid_t)p->pid, SIGKILL) != 0) return false;
+#endif
+    proc_poll(p, 1);
+    return true;
 }
 
 /* Ruta completa del ejecutable en marcha. */
@@ -387,6 +545,30 @@ bool lich_fs_is_dir(lich_str p) { struct stat st; return stat(lich_str_cstr(p), 
 int64_t lich_fs_size(lich_str p) { struct stat st; return stat(lich_str_cstr(p), &st) == 0 ? (int64_t)st.st_size : -1; }
 int64_t lich_fs_mtime(lich_str p) { struct stat st; return stat(lich_str_cstr(p), &st) == 0 ? (int64_t)st.st_mtime : 0; }
 bool lich_fs_rename(lich_str a, lich_str b) { return rename(lich_str_cstr(a), lich_str_cstr(b)) == 0; }
+/* Idioma de la interfaz de Windows ("es-ES", "en-US"...); "" en otros sistemas. */
+lich_str lich_os_ui_lang(void) {
+#if defined(_WIN32)
+    wchar_t w[85]; int n = GetUserDefaultLocaleName(w, 85);
+    if (n <= 0) return LICH_S("");
+    char b[256]; int m = WideCharToMultiByte(CP_UTF8, 0, w, -1, b, sizeof b, NULL, NULL);
+    return m > 0 ? lich_str_own(lich_str_from_cstr(b)) : LICH_S("");
+#else
+    return LICH_S("");
+#endif
+}
+/* Escribe y obliga al sistema a guardarlo en el disco antes de volver (para partidas:
+ * si se va la luz justo después, el archivo está completo). */
+bool lich_fs_write_sync(lich_str path, lich_str data) {
+    FILE* f = fopen(lich_str_cstr(path), "wb"); if (!f) return false;
+    size_t n = data.len ? fwrite(data.ptr, 1, (size_t)data.len, f) : 0;
+    bool ok = n == (size_t)data.len && fflush(f) == 0;
+#if defined(_WIN32)
+    if (ok) ok = _commit(_fileno(f)) == 0;
+#elif !defined(__wasi__)
+    if (ok) ok = fsync(fileno(f)) == 0;
+#endif
+    return fclose(f) == 0 && ok;
+}
 bool lich_fs_copy(lich_str a, lich_str b) { lich_str d = lich_fs_read(a); if (!d.len && !lich_fs_exists(a)) return false; return lich_fs_write(b, d); }
 
 /* ---------------------------------------------------------------- comodines */
@@ -499,3 +681,114 @@ int64_t lich_cli_int(int64_t i) { return g_cli_vals[i] ? strtoll(g_cli_vals[i], 
 double lich_cli_float(int64_t i) { return g_cli_vals[i] ? strtod(g_cli_vals[i], NULL) : 0; }
 bool lich_cli_bool(int64_t i) { const char* v = g_cli_vals[i]; return v && (!strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "si")); }
 lich_list lich_cli_rest(void) { return g_cli_rest; }
+/* ---- memoria del proceso (os.memory_used / os.memory_peak) ---------------------
+ * Bytes de memoria física que usa el programa ahora y su máximo desde que empezó.
+ * Windows: K32GetProcessMemoryInfo (kernel32, cargada en tiempo de ejecución para no
+ * depender de psapi). Linux: /proc/self/status. Otros: getrusage (sólo el máximo). */
+#if defined(_WIN32)
+typedef struct { DWORD cb, faults; SIZE_T peak_ws, ws, qppp, qpp, qpnp, qnp, pf, peak_pf; } lich_pmc;
+typedef BOOL (WINAPI *lich_pmi_fn)(HANDLE, lich_pmc*, DWORD);
+static int64_t lich_mem_query(int peak) {
+    static lich_pmi_fn f; static int tried;
+    if (!tried) { tried = 1; f = (lich_pmi_fn)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo"); }
+    if (!f) return -1;
+    lich_pmc c; memset(&c, 0, sizeof c); c.cb = sizeof c;
+    if (!f(GetCurrentProcess(), &c, sizeof c)) return -1;
+    return (int64_t)(peak ? c.peak_ws : c.ws);
+}
+#elif defined(__wasi__)
+static int64_t lich_mem_query(int peak) { (void)peak; return -1; }
+#else
+#include <sys/resource.h>
+static int64_t lich_mem_query(int peak) {
+#if defined(__linux__)
+    FILE* f = fopen("/proc/self/status", "r");
+    if (f) {
+        char line[256]; const char* key = peak ? "VmHWM:" : "VmRSS:"; int64_t kb = -1;
+        while (fgets(line, sizeof line, f)) if (!strncmp(line, key, 6)) { kb = strtoll(line + 6, NULL, 10); break; }
+        fclose(f);
+        if (kb >= 0) return kb * 1024;
+    }
+#endif
+    if (!peak) return -1;
+    struct rusage ru; if (getrusage(RUSAGE_SELF, &ru) != 0) return -1;
+#if defined(__APPLE__)
+    return (int64_t)ru.ru_maxrss;          /* macOS: ya en bytes */
+#else
+    return (int64_t)ru.ru_maxrss * 1024;   /* Linux y BSD: en KB */
+#endif
+}
+#endif
+int64_t lich_os_memory_used(void) { return lich_mem_query(0); }
+int64_t lich_os_memory_peak(void) { return lich_mem_query(1); }
+
+/* ---- perfilador (std/profile) ---------------------------------------------------------
+ * Cada zona con nombre acumula el tiempo de sus tramos dentro del fotograma actual.
+ * lich_prof_frame() cierra el fotograma: guarda lo acumulado en un historial circular de
+ * PROF_HIST fotogramas (para medias y percentiles) y empieza otro. El inicio de cada tramo
+ * lo guarda el struct Zone de Lich, así que las zonas pueden anidarse sin pila. */
+#define PROF_HIST 240
+typedef struct {
+    char* name; int64_t len;
+    double acc; int64_t calls;                /* fotograma actual */
+    double hist[PROF_HIST]; int32_t hcalls[PROF_HIST];
+    double total; int64_t total_calls;        /* desde el principio */
+} prof_zone;
+static prof_zone* g_pz; static int64_t g_npz, g_cpz;
+static double g_pframe[PROF_HIST]; static int64_t g_pframes; static double g_pframe_t0;
+
+int64_t lich_prof_id(lich_str name) {
+    for (int64_t i = 0; i < g_npz; i++)
+        if (g_pz[i].len == name.len && (g_pz[i].name == name.ptr || !memcmp(g_pz[i].name, name.ptr, (size_t)name.len))) return i;
+    if (g_npz == g_cpz) {
+        g_cpz = g_cpz ? g_cpz * 2 : 16;
+        g_pz = (prof_zone*)realloc(g_pz, (size_t)g_cpz * sizeof *g_pz);
+    }
+    prof_zone* z = &g_pz[g_npz]; memset(z, 0, sizeof *z);
+    z->name = (char*)malloc((size_t)name.len + 1); memcpy(z->name, name.ptr, (size_t)name.len); z->name[name.len] = 0;
+    z->len = name.len;
+    if (g_pframe_t0 == 0) g_pframe_t0 = lich_time_now();
+    return g_npz++;
+}
+void lich_prof_add(int64_t id, double secs) {
+    if (id < 0 || id >= g_npz) return;
+    prof_zone* z = &g_pz[id]; z->acc += secs; z->calls++; z->total += secs; z->total_calls++;
+}
+void lich_prof_frame(void) {
+    double t = lich_time_now();
+    if (g_pframe_t0 == 0) { g_pframe_t0 = t; return; }   /* primera llamada sin zonas: sólo empieza a contar */
+    int64_t slot = g_pframes % PROF_HIST;
+    g_pframe[slot] = (t - g_pframe_t0) * 1000;
+    g_pframe_t0 = t;
+    for (int64_t i = 0; i < g_npz; i++) {
+        prof_zone* z = &g_pz[i];
+        z->hist[slot] = z->acc * 1000; z->hcalls[slot] = (int32_t)z->calls; z->acc = 0; z->calls = 0;
+    }
+    g_pframes++;
+}
+void lich_prof_reset(void) {
+    for (int64_t i = 0; i < g_npz; i++) free(g_pz[i].name);
+    g_npz = 0; g_pframes = 0; g_pframe_t0 = 0;
+}
+static int64_t prof_n(void) { return g_pframes < PROF_HIST ? g_pframes : PROF_HIST; }
+static int prof_cmp(const void* a, const void* b) { double x = *(const double*)a, y = *(const double*)b; return x < y ? -1 : x > y; }
+static double prof_stat(const double* v, int p99) {
+    int64_t n = prof_n(); if (n == 0) return 0;
+    if (!p99) { double s = 0; for (int64_t i = 0; i < n; i++) s += v[i]; return s / n; }
+    double tmp[PROF_HIST]; memcpy(tmp, v, (size_t)n * sizeof(double)); qsort(tmp, (size_t)n, sizeof(double), prof_cmp);
+    int64_t k = (int64_t)ceil(0.99 * n) - 1; if (k < 0) k = 0; return tmp[k];
+}
+int64_t lich_prof_count(void) { return g_npz; }
+int64_t lich_prof_frames(void) { return g_pframes; }
+lich_str lich_prof_name(int64_t i) { return (i >= 0 && i < g_npz) ? tmp_str(g_pz[i].name, g_pz[i].len) : LICH_S(""); }
+double lich_prof_avg(int64_t i) { return (i >= 0 && i < g_npz) ? prof_stat(g_pz[i].hist, 0) : 0; }
+double lich_prof_p99(int64_t i) { return (i >= 0 && i < g_npz) ? prof_stat(g_pz[i].hist, 1) : 0; }
+double lich_prof_last(int64_t i) { return (i >= 0 && i < g_npz && g_pframes > 0) ? g_pz[i].hist[(g_pframes - 1) % PROF_HIST] : 0; }
+double lich_prof_calls(int64_t i) {
+    if (i < 0 || i >= g_npz) return 0; int64_t n = prof_n(); if (n == 0) return 0;
+    double s = 0; for (int64_t k = 0; k < n; k++) s += g_pz[i].hcalls[k]; return s / n;
+}
+double lich_prof_total(int64_t i) { return (i >= 0 && i < g_npz) ? g_pz[i].total * 1000 : 0; }
+int64_t lich_prof_total_calls(int64_t i) { return (i >= 0 && i < g_npz) ? g_pz[i].total_calls : 0; }
+double lich_prof_frame_avg(void) { return prof_stat(g_pframe, 0); }
+double lich_prof_frame_p99(void) { return prof_stat(g_pframe, 1); }

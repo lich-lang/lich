@@ -1,0 +1,124 @@
+// Muestra de la Fase 6 de Lich 0.2: una pantalla de opciones completa y original.
+// Idiomas (loc), controles que se pueden cambiar y se guardan (input), volumen por
+// grupos con sonidos generados (audio), y una partida guardada en ranuras (save).
+//
+//   lich run examples/opciones.lich
+//   ↑ ↓ elegir · ← → cambiar · Intro aceptar (o el botón A del mando)
+use game
+use input
+use audio
+use loc
+use save
+use math
+
+struct Partida
+    nivel: i64
+    monedas: i64
+
+var fila = 0
+var partida = Partida(1, 0)
+var aviso = ""
+var aviso_t = 0.0
+
+fn textos()
+    loc.load_json("es", r"""{"titulo": "Opciones", "idioma": "Idioma: {nombre}", "musica": "Música", "efectos": "Efectos",
+        "control": "Saltar: {tecla}", "pulsa": "Pulsa una tecla o un botón... (Esc cancela)", "guardar": "Guardar partida",
+        "cargar": "Cargar partida", "guardado": "Partida guardada en la ranura 1", "cargado": "Nivel {nivel}, {m}",
+        "nada": "No hay partida guardada", "monedas": {"one": "{n} moneda", "other": "{n} monedas"},
+        "ayuda": "↑ ↓ elegir · ← → cambiar · Intro aceptar · espacio: ¡salta!"}""")
+    loc.load_json("en", r"""{"titulo": "Options", "idioma": "Language: {nombre}", "musica": "Music", "efectos": "Sound effects",
+        "control": "Jump: {tecla}", "pulsa": "Press a key or button... (Esc cancels)", "guardar": "Save game",
+        "cargar": "Load game", "guardado": "Game saved in slot 1", "cargado": "Level {nivel}, {m}",
+        "nada": "No saved game", "monedas": {"one": "{n} coin", "other": "{n} coins"},
+        "ayuda": "↑ ↓ choose · ← → change · Enter accept · space: jump!"}""")
+
+fn avisar(t: str)
+    aviso = t
+    aviso_t = 2.5
+
+fn main()
+    game.open(720, 420, "Lich · opciones")
+    textos()
+    save.game_name("LichOpciones")
+    input.bind("arriba", game.KEY_UP, game.PAD_UP)
+    input.bind("abajo", game.KEY_DOWN, game.PAD_DOWN)
+    input.bind("aceptar", game.KEY_ENTER, game.PAD_A)
+    input.bind("saltar", game.KEY_SPACE, game.PAD_B)
+    input.bind_axis("cambiar", game.KEY_LEFT, game.KEY_RIGHT, game.AXIS_LX)
+    input.load("controles_ejemplo.json")
+    let clic = audio.tone(660, 0.08, wave: 1, decay: 30)
+    let salto = audio.tone(330, 0.25, wave: 1, decay: 10)
+    let nota = audio.tone(220, 0.6, wave: 0, decay: 3, group: "musica")
+    var musica_t = 0.0
+    var cambio_t = 0.0
+    var salto_y = 0.0
+    var salto_v = 0.0
+    while game.running()
+        let dt = game.dt() as f64
+        aviso_t -= dt
+        // "música": una nota cada medio segundo en el grupo musica
+        musica_t -= dt
+        if musica_t <= 0
+            nota.play(volume: 0.3, pitch: [1.0, 1.25, 1.5, 1.335][(game.frame() / 30) % 4])
+            musica_t = 0.5
+        if input.listening()
+            // esperando una tecla nueva para "saltar"
+            game.clear(game.DARK)
+            game.text_ex(loc.t("pulsa"), 360, 200, size: 20, align: game.ALIGN_CENTER)
+            game.present()
+            if not input.listening() => input.save("controles_ejemplo.json")
+            continue
+        if input.pressed("arriba")
+            fila = (fila + 5) % 6
+            clic.play()
+        if input.pressed("abajo")
+            fila = (fila + 1) % 6
+            clic.play()
+        let eje = input.axis("cambiar")
+        cambio_t -= dt
+        if eje.abs() > 0.5 and cambio_t <= 0
+            cambio_t = 0.18
+            let paso = 1 if eje > 0 else -1
+            match fila
+                0 => loc.language("en" if loc.current() == "es" else "es")
+                1 => audio.group_volume("musica", clamp(audio.get_group_volume("musica") + paso * 0.1, 0.0, 1.0))
+                2 => audio.group_volume("efectos", clamp(audio.get_group_volume("efectos") + paso * 0.1, 0.0, 1.0))
+            clic.play()
+        if input.pressed("aceptar")
+            match fila
+                3 => input.listen("saltar")
+                4 =>
+                    partida.monedas += 7
+                    partida.nivel += 1
+                    if save.write(1, to_json(partida), version: 1) => avisar(loc.t("guardado"))
+                5 =>
+                    let s = save.read(1)
+                    if s.ok
+                        partida = from_json(Partida, s.data)
+                        avisar(loc.t("cargado", ["nivel", "$(partida.nivel)", "m", loc.plural("monedas", partida.monedas)]))
+                    else
+                        avisar(loc.t("nada"))
+        if input.pressed("saltar") and salto_y == 0
+            salto_v = -380
+            salto.play(pitch_var: 0.1)
+        salto_v += 1200 * dt
+        salto_y = min(0.0, salto_y + salto_v * dt)
+        // dibujo
+        game.clear(game.DARK)
+        game.text_ex(loc.t("titulo"), 360, 24, size: 32, align: game.ALIGN_CENTER, outline: 1, color: game.YELLOW)
+        let filas = [loc.t("idioma", ["nombre", "Español" if loc.current() == "es" else "English"]),
+                     loc.t("musica"), loc.t("efectos"), loc.t("control", ["tecla", input.describe("saltar")]),
+                     loc.t("guardar"), loc.t("cargar")]
+        for i in 0..6
+            let y = 90 + i * 44
+            if i == fila => game.round_rect(150, y as f64 - 6, 420, 36, 8, game.rgb(50, 60, 90))
+            game.text_ex(filas[i], 170, y as f64, size: 20, color: game.WHITE if i == fila else game.GRAY)
+            if i == 1 or i == 2
+                let v = audio.get_group_volume("musica" if i == 1 else "efectos")
+                game.rect(400, y as f64 + 6, 150, 10, game.rgb(30, 30, 40))
+                game.rect(400, y as f64 + 6, 150 * v, 10, game.CYAN)
+        game.circle(640, 330 + salto_y, 14, game.ORANGE)
+        game.text_ex(loc.t("ayuda"), 360, 390, size: 14, align: game.ALIGN_CENTER, color: game.GRAY)
+        if aviso_t > 0 => game.text_ex(aviso, 360, 60, size: 16, align: game.ALIGN_CENTER, color: game.GREEN)
+        game.present()
+    game.close()

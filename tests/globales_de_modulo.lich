@@ -1,0 +1,18 @@
+// Asignar desde fuera las variables 'var' de otro módulo.
+use ayuda.ajustes
+
+fn main()
+    print(ajustes.resumen())
+    ajustes.volumen = 80
+    ajustes.volumen += 5
+    ajustes.nombre = "Lich 0.2"
+    ajustes.nombre += "!"
+    ajustes.niveles.push(1)
+    ajustes.niveles.push(2)
+    ajustes.niveles[0] = 10
+    ajustes.puntos["ana"] = 7
+    ajustes.origen.x = 4
+    ajustes.origen = ajustes.Punto(ajustes.origen.x, 9)
+    ajustes.jugador.vidas = 1        // 'let' que guarda un objeto: el objeto sí se puede cambiar
+    print(ajustes.resumen())
+    print(ajustes.volumen * 2)

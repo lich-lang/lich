@@ -67,8 +67,20 @@ class Parser:
             self.error(f"se esperaba '{v}' pero se encontró {self.describe()}")
         return self.next()
 
+    # nombres que la gente intenta usar y son palabras reservadas: una alternativa en español
+    _ALTERNATIVAS = {"from": "desde", "in": "dentro", "as": "como", "match": "coincide", "loop": "vuelta",
+                     "type": "tipo", "new": "nuevo", "let": "valor", "var": "variable", "struct": "estructura",
+                     "enum": "enumeracion", "use": "uso", "and": "y_", "or": "o_", "not": "no_", "fn": "funcion",
+                     "defer": "despues", "sizeof": "tamano", "nil": "nada", "true": "cierto", "false": "falso",
+                     "break": "romper", "continue": "seguir", "return": "devolver", "for": "para", "while": "mientras",
+                     "if": "si", "else": "sino", "elif": "sino_si", "const": "constante"}
+
     def expect_name(self, what="un nombre"):
         if self.tok.kind != "name":
+            if self.tok.kind == "kw":
+                alt = self._ALTERNATIVAS.get(self.tok.value, self.tok.value + "_")
+                self.error(f"se esperaba {what} pero se encontró '{self.tok.value}', que es una palabra reservada de Lich",
+                           hint=f"usa otro nombre, por ejemplo '{alt}'")
             self.error(f"se esperaba {what} pero se encontró {self.describe()}")
         return self.next()
 

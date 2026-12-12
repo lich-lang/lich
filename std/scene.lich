@@ -3,6 +3,8 @@
 ##
 ##     use scene
 ##     use game
+use profile
+use camera
 ##
 ##     class Jugador is scene.Entity
 ##         fn update(self, dt: f64)
@@ -20,6 +22,27 @@
 
 use game
 
+## Un componente: comportamiento que se añade a una entidad (salud, parpadeo, IA...).
+## Haz una clase que herede de Component y sobrescribe update y/o draw:
+##
+##     class Parpadeo is scene.Component
+##         t: f64 = 0
+##         fn update(self, e: scene.Entity, dt: f64)
+##             self.t += dt
+##             e.alpha = 0.5 + 0.5 * math.sin(self.t * 10)
+##     jugador.add(Parpadeo(), "parpadeo")
+class Component
+    name: str = ""
+    enabled: bool = true
+    fn update(self, e: Entity, dt: f64)
+        return
+    fn draw(self, e: Entity)
+        return
+
+class _Group
+    tag: str
+    items: List<Entity>
+
 class Entity
     x: f64
     y: f64
@@ -29,7 +52,14 @@ class Entity
     vy: f64 = 0
     alive: bool = true
     tag: str = ""
+    ## Más etiquetas (además de tag), para los grupos: ["enemigo", "volador"].
+    tags: [str]
+    ## Orden de actualización: las de número menor se actualizan antes.
+    order: int = 0
+    components: [Component]
     layer: int = 0
+    ## Opacidad (0..1). La usa el dibujo por defecto y la cambia seq.fade.
+    alpha: f64 = 1
     scene: Scene = nil
 
     ## Lógica de cada fotograma (dt = segundos desde el anterior).
@@ -38,11 +68,34 @@ class Entity
         self.y += self.vy * dt
 
     ## Dibujo (por defecto, un rectángulo gris).
-    fn draw(self) => game.rect(self.x, self.y, self.w, self.h, game.GRAY)
+    fn draw(self) => game.rect(self.x, self.y, self.w, self.h, game.fade(game.GRAY, self.alpha as f32))
 
     ## Se llama cuando choca con otra entidad.
     fn on_hit(self, other: Entity)
         return
+
+    ## ¿Tiene esta etiqueta (en tag o en tags)?
+    fn has_tag(self, t: str) -> bool => self.tag == t or t in self.tags
+
+    ## Añade un componente con un nombre para buscarlo luego con component(nombre).
+    fn add(self, c: Component, name: str = "") -> Component
+        if name != "" => c.name = name
+        self.components.push(c)
+        return c
+
+    ## Componente por nombre (nil si no lo tiene). Conviértelo a su clase con `as`:
+    ## let s = e.component("salud") as Salud
+    fn component(self, name: str) -> Component
+        for c in self.components
+            if c.name == name => return c
+        return nil
+
+    ## Quita un componente por nombre.
+    fn remove_component(self, name: str)
+        var quedan: [Component] = []
+        for c in self.components
+            if c.name != name => quedan.push(c)
+        self.components = quedan
 
     ## Quita la entidad de la escena al final del fotograma.
     fn destroy(self) => self.alive = false
@@ -69,6 +122,10 @@ class Scene
     next: Scene = nil
     quit: bool = false
     collisions: bool = true
+    _groups: [_Group]
+    ## Cámara completa (opcional). Si la pones, la escena la actualiza y dibuja con ella
+    ## en vez de usar cam_x, cam_y y zoom:  self.camera = camera.Camera2D(zoom: 2)
+    camera: camera.Camera2D = nil
 
     ## Se llama una vez al entrar en la escena.
     fn start(self)
@@ -99,6 +156,17 @@ class Scene
             if e.alive and e.tag == tag => out.push(e)
         return out
 
+    ## Entidades con esa etiqueta (en tag o en tags). La lista se mantiene al día sola
+    ## (se rehace una vez por fotograma, sin reservar memoria): pedirla es inmediato.
+    fn group(self, tag: str) -> List<Entity>
+        for g in self._groups
+            if g.tag == tag => return g.items
+        var g = _Group(tag)
+        for e in self.entities
+            if e.alive and e.has_tag(tag) => g.items.push(e)
+        self._groups.push(g)
+        return g.items
+
     ## Primera entidad con una etiqueta (o nil).
     fn find(self, tag: str) -> Entity
         for e in self.entities
@@ -108,8 +176,11 @@ class Scene
     ## Cambia a otra escena al terminar este fotograma.
     fn go(self, s: Scene) => self.next = s
 
-    ## Centra la cámara en una entidad.
+    ## Centra la cámara en una entidad (con self.camera, la sigue con su suavizado).
     fn follow(self, e: Entity)
+        if self.camera != nil
+            self.camera.follow(e.center_x(), e.center_y())
+            return
         self.cam_x = e.center_x() - game.width() / (2 * self.zoom)
         self.cam_y = e.center_y() - game.height() / (2 * self.zoom)
 
@@ -117,17 +188,38 @@ class Scene
         for e in self.pending
             self.entities.push(e)
         self.pending.clear()
-        var vivos: List<Entity> = list()
-        for e in self.entities
-            if e.alive => vivos.push(e)
-        self.entities = vivos
+        // quitar las destruidas sin crear otra lista (sin reservar memoria en cada fotograma)
+        var j = 0
+        for i in 0..self.entities.len
+            let e = self.entities[i]
+            if e.alive
+                self.entities[j] = e
+                j += 1
+        while self.entities.len > j => self.entities.pop()
+        // orden de actualización (estable; casi siempre ya está ordenado: inserción)
+        for i in 1..self.entities.len
+            let e = self.entities[i]
+            var k = i - 1
+            while k >= 0 and self.entities[k].order > e.order
+                self.entities[k + 1] = self.entities[k]
+                k -= 1
+            self.entities[k + 1] = e
+        // grupos por etiqueta
+        for g in self._groups
+            g.items.clear()
+            for e in self.entities
+                if e.has_tag(g.tag) => g.items.push(e)
 
     fn _step(self, dt: f64)
         self.time += dt
+        if self.camera != nil => self.camera.update(dt)
         self._flush()
         self.update(dt)
         for e in self.entities
-            if e.alive => e.update(dt)
+            if e.alive
+                e.update(dt)
+                for c in e.components
+                    if c.enabled => c.update(e, dt)
         if self.collisions
             let n = self.entities.len
             for i in 0..n
@@ -142,18 +234,27 @@ class Scene
 
     fn _render(self)
         game.clear(self.background)
-        // cam_x/cam_y son la esquina superior izquierda; game.camera_begin recibe el centro
-        game.camera_begin(self.cam_x + game.width() / (2 * self.zoom), self.cam_y + game.height() / (2 * self.zoom), self.zoom)
+        if self.camera != nil
+            self.camera.begin()
+        else
+            // cam_x/cam_y son la esquina superior izquierda; game.camera_begin recibe el centro
+            game.camera_begin(self.cam_x + game.width() / (2 * self.zoom), self.cam_y + game.height() / (2 * self.zoom), self.zoom)
         self.draw()
         var capa = 0
         var hay_mas = true
         while hay_mas and capa < 16
             hay_mas = false
             for e in self.entities
-                if e.layer == capa => e.draw()
+                if e.layer == capa
+                    e.draw()
+                    for c in e.components
+                        if c.enabled => c.draw(e)
                 if e.layer > capa => hay_mas = true
             capa += 1
-        game.camera_end()
+        if self.camera != nil
+            self.camera.end()
+        else
+            game.camera_end()
         self.draw_ui()
 
 ## Ejecuta el juego empezando por una escena. Cierra con Esc o la ventana.
@@ -167,9 +268,39 @@ fn run(first: Scene, w: int = 960, h: int = 540, title: str = "Lich")
         s._step(dt)
         s._render()
         game.present()
+        profile.frame()
         if s.next != nil
             let n = s.next
             s.next = nil
             s = n
             s.start()
     game.close()
+
+class _Contador is Component
+    n: i64 = 0
+    fn update(self, e: Entity, dt: f64) => self.n += 1
+
+class _Orden is Entity
+    fn update(self, dt: f64) => _orden.push(self.order)
+var _orden: [i64] = []
+
+test "etiquetas, grupos, orden y componentes (sin ventana)"
+    var s = Scene()
+    let a = s.add(Entity(x: 0, y: 0, tag: "enemigo"))
+    var b = Entity(x: 100, y: 0)
+    b.tags = ["enemigo", "volador"]
+    s.add(b)
+    s.add(_Orden(x: 500, y: 0, order: 5))
+    s.add(_Orden(x: 600, y: 0, order: -1))
+    let c = a.add(_Contador(), "contador")
+    s.collisions = false
+    s._step(0.016)
+    assert_eq(s.group("enemigo").len, 2)
+    assert_eq(s.group("volador").len, 1)
+    assert_eq(_orden, [-1, 5])
+    s._step(0.016)
+    let k = a.component("contador") as _Contador
+    assert_eq(k.n, 2)
+    a.destroy()
+    s._step(0.016)
+    assert_eq(s.group("enemigo").len, 1)
